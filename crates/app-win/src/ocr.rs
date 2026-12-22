@@ -207,17 +207,35 @@ fn run_engine(
     Ok(lines)
 }
 
+/// Returns installed Windows OCR language tags (e.g. ["ar-SA", "en-GB"]) for Settings/About diagnostics.
+pub fn list_installed_ocr_languages() -> Vec<String> {
+    ensure_winrt_init();
+    let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let count = langs.Size().unwrap_or(0);
+    for i in 0..count {
+        if let Ok(lang) = langs.GetAt(i) {
+            if let Ok(tag) = lang.LanguageTag() {
+                out.push(tag.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// Runs native local Windows OCR in RAM with Dual-Pass EN/AR auto-detection,
 /// smart reflow, and a zero-overhead contrast-isolation fallback for outlined video subtitles.
 pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput, String> {
     ensure_winrt_init();
 
-    let (primary, arabic, installed) = find_installed_engines()?;
+    let (primary, arabic, _installed) = find_installed_engines()?;
     if primary.is_none() && arabic.is_none() {
-        return Err(format!(
-            "لا توجد حزم لغة OCR مثبّتة في ويندوز ({:?}). أضف اللغة الإنجليزية أو العربية من إعدادات ويندوز.",
-            installed
-        ));
+        return Err(
+            "لا توجد حزم لغة قراءة نصوص (OCR) مثبّتة في ويندوز.\nأضف اللغة الإنجليزية أو العربية من: إعدادات ويندوز ← الوقت واللغة ← اللغة."
+                .to_string(),
+        );
     }
 
     let (mut best_text, mut best_tag, mut best_score) =

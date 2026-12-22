@@ -17,6 +17,7 @@ pub const CMD_CAPTURE: usize = 1001;
 pub const CMD_SCREENSHOT: usize = 1006;
 pub const CMD_SETTINGS: usize = 1002;
 pub const CMD_AUTOSTART: usize = 1003;
+pub const CMD_ABOUT: usize = 1007;
 pub const CMD_EXIT: usize = 1004;
 
 pub struct TrayIcon {
@@ -121,6 +122,7 @@ pub fn show_context_menu(hwnd: HWND, hotkey_label: &str, auto_start: bool) {
         let shot_label = to_wide("لقطة شاشة سريعة");
         let settings_label = to_wide("الإعدادات...");
         let autostart_label = to_wide("تشغيل تلقائي مع ويندوز");
+        let about_label = to_wide("حول لمحة (v1.0.0)");
         let exit_label = to_wide("خروج");
 
         let _ = AppendMenuW(menu, MF_STRING, CMD_CAPTURE, PCWSTR(capture_label.as_ptr()));
@@ -134,6 +136,7 @@ pub fn show_context_menu(hwnd: HWND, hotkey_label: &str, auto_start: bool) {
             CMD_AUTOSTART,
             PCWSTR(autostart_label.as_ptr()),
         );
+        let _ = AppendMenuW(menu, MF_STRING, CMD_ABOUT, PCWSTR(about_label.as_ptr()));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT, PCWSTR(exit_label.as_ptr()));
 

@@ -80,6 +80,7 @@ pub fn open_settings_window(
     main_hwnd: HWND,
     app_icon: HICON,
     current: &AppConfig,
+    ocr_langs: &[String],
     existing: &mut HWND,
 ) {
     unsafe {
@@ -108,13 +109,13 @@ pub fn open_settings_window(
         let sc = |px: i32| (px * dpi + 48) / 96;
 
         let win_w = sc(510);
-        let win_h = sc(592);
+        let win_h = sc(622);
         let sx = GetSystemMetrics(SM_CXSCREEN);
         let sy = GetSystemMetrics(SM_CYSCREEN);
         let wx = ((sx - win_w) / 2).max(20);
         let wy = ((sy - win_h) / 2).max(20);
 
-        let title = to_wide("إعدادات لمحة — Lamhah");
+        let title = to_wide("إعدادات لمحة — Lamhah v1.0.0");
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_LAYOUTRTL,
             PCWSTR(class_name.as_ptr()),
@@ -366,6 +367,15 @@ pub fn open_settings_window(
         // Save / Cancel buttons
         make_button(hwnd, font, "حفظ وإغلاق", sc(180), y, sc(135), sc(32), ID_BTN_SAVE, true);
         make_button(hwnd, font, "إلغاء", sc(330), y, sc(110), sc(32), ID_BTN_CANCEL, false);
+        y += sc(40);
+
+        let langs_str = if ocr_langs.is_empty() {
+            "غير متوفرة".to_string()
+        } else {
+            ocr_langs.join(", ")
+        };
+        let footer = format!("لمحة v1.0.0  •  حزم القراءة المثبّتة بجهازك: {langs_str}");
+        make_label(hwnd, font, &footer, lbl_x, y, sc(460), sc(22));
 
         let st = Box::new(SettingsState {
             main_hwnd,

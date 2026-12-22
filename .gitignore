@@ -1,4 +1,5 @@
 /target
+/dist
 lamhah.exe
 *.tmp
 

@@ -38,7 +38,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tray::{
-    TrayIcon, CMD_AUTOSTART, CMD_CAPTURE, CMD_EXIT, CMD_SCREENSHOT, CMD_SETTINGS, WM_TRAY_ICON,
+    TrayIcon, CMD_ABOUT, CMD_AUTOSTART, CMD_CAPTURE, CMD_EXIT, CMD_SCREENSHOT, CMD_SETTINGS,
+    WM_TRAY_ICON,
 };
 use util::{create_app_icon, get_config_path, to_wide};
 use windows::core::PCWSTR;
@@ -47,6 +48,9 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Controls::{
+    InitCommonControlsEx, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX,
+};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -57,9 +61,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW,
     GetMessageW, GetWindowLongPtrW, IsDialogMessageW, IsWindow, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage,
-    GWLP_USERDATA, HICON, HMENU, MB_ICONWARNING, MB_OK, MSG, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP, WM_RBUTTONUP,
-    WNDCLASSW,
+    GWLP_USERDATA, HICON, HMENU, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MSG, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP,
+    WM_RBUTTONUP, WNDCLASSW,
 };
 use winhttp::WinHttpClient;
 
@@ -557,10 +561,12 @@ unsafe extern "system" fn main_wnd_proc(
                     CMD_CAPTURE => st.start_capture(OverlayMode::Translate),
                     CMD_SCREENSHOT => st.start_capture(OverlayMode::Screenshot),
                     CMD_SETTINGS => {
+                        let ocr_langs = ocr::list_installed_ocr_languages();
                         open_settings_window(
                             hwnd,
                             st.tray_icon_handle,
                             &st.config,
+                            &ocr_langs,
                             &mut st.settings_hwnd,
                         );
                     }
@@ -568,6 +574,31 @@ unsafe extern "system" fn main_wnd_proc(
                         st.config.auto_start = !st.config.auto_start;
                         let _ = autostart::set_enabled(st.config.auto_start);
                         let _ = st.config.save_to_path(&st.config_path);
+                    }
+                    CMD_ABOUT => {
+                        let langs = ocr::list_installed_ocr_languages();
+                        let langs_txt = if langs.is_empty() {
+                            "غير متوفرة".to_string()
+                        } else {
+                            langs.join(", ")
+                        };
+                        let hk = st.config.hotkey.display_string();
+                        let body = format!(
+                            "لمحة — Lamhah v1.0.0\n\
+                             أداة فائقة الخفة للترجمة الفورية، قراءة QR، ولقطات الشاشة.\n\n\
+                             • الاختصار الحالي: {hk}\n\
+                             • حزم OCR المثبّتة بجهازك: {langs_txt}\n\
+                             • الخصوصية: قراءة الشاشة تتم في الرام فقط ولا تُحفظ أي صورة إلا بطلبك.\n\
+                             • الترخيص: MIT License — Copyright © 2026 Lamhah"
+                        );
+                        let msg_w = to_wide(&body);
+                        let cap_w = to_wide("حول لمحة — Lamhah v1.0.0");
+                        MessageBoxW(
+                            HWND::default(),
+                            PCWSTR(msg_w.as_ptr()),
+                            PCWSTR(cap_w.as_ptr()),
+                            MB_OK | MB_ICONINFORMATION,
+                        );
                     }
                     CMD_EXIT => {
                         PostQuitMessage(0);
@@ -587,10 +618,12 @@ unsafe extern "system" fn main_wnd_proc(
         WM_OVERLAY_OPEN_SETTINGS => {
             if !ptr.is_null() {
                 let st = &mut *ptr;
+                let ocr_langs = ocr::list_installed_ocr_languages();
                 open_settings_window(
                     hwnd,
                     st.tray_icon_handle,
                     &st.config,
+                    &ocr_langs,
                     &mut st.settings_hwnd,
                 );
             }
@@ -635,10 +668,12 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                     CARD_ACTION_OPEN_SETTINGS => {
                         st.card.hide();
+                        let ocr_langs = ocr::list_installed_ocr_languages();
                         open_settings_window(
                             hwnd,
                             st.tray_icon_handle,
                             &st.config,
+                            &ocr_langs,
                             &mut st.settings_hwnd,
                         );
                     }
@@ -1034,8 +1069,24 @@ fn render_test_text_bitmap(text: &str, rtl: bool) -> capture::BgraImage {
     }
 }
 
+fn install_crash_logger() {
+    std::panic::set_hook(Box::new(|info| {
+        let log_path = get_config_path()
+            .parent()
+            .map(|p| p.join("lamhah.log"))
+            .unwrap_or_else(|| PathBuf::from("lamhah.log"));
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let msg = format!("[Lamhah v1.0.0] panic: {info}\n");
+        let _ = std::fs::write(&log_path, msg);
+    }));
+}
+
 fn main() {
-    // Debug-only raw BGRA crop verifier (0 bytes in release binary)
+    install_crash_logger();
+
+    // Debug-only QA & raw BGRA crop verifiers (0 bytes in release binary)
     #[cfg(debug_assertions)]
     {
         let args: Vec<String> = std::env::args().collect();
@@ -1083,8 +1134,13 @@ fn main() {
     let silent_start = std::env::args().any(|a| a == "--silent");
 
     unsafe {
-        // Critical: Enable Per-Monitor DPI v2 before creating any windows or querying metrics
+        // Critical: Enable Per-Monitor DPI v2 and modern Windows 10/11 visual styles (ComCtl32 v6)
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let icc = INITCOMMONCONTROLSEX {
+            dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_STANDARD_CLASSES,
+        };
+        let _ = InitCommonControlsEx(&icc);
 
         // Single-instance guard: if already running, wake the existing instance to show its welcome card!
         let mutex_name = to_wide("Local\\Lamhah_SingleInstance_v1");
@@ -1143,15 +1199,42 @@ fn main() {
         let tray = TrayIcon::add(hwnd, tray_icon_handle, &tip).ok();
 
         let mut hotkeys = HotkeyManager::new(hwnd);
-        if let Err(err) = hotkeys.apply(&config.hotkey) {
-            let msg = to_wide(&err);
-            let title = to_wide("لمحة — تنبيه الاختصار");
-            MessageBoxW(
-                HWND::default(),
-                PCWSTR(msg.as_ptr()),
-                PCWSTR(title.as_ptr()),
-                MB_OK | MB_ICONWARNING,
-            );
+        if hotkeys.apply(&config.hotkey).is_err() {
+            // Graceful automatic fallback if user's PC already reserved Alt+Q (e.g. GPU overlay/other app)
+            let fallbacks = [
+                (0x0001 | 0x0004, 0x51), // Alt + Shift + Q
+                (0x0002 | 0x0001, 0x51), // Ctrl + Alt + Q
+                (0x0001 | 0x0004, 0x54), // Alt + Shift + T
+            ];
+            let mut recovered = false;
+            for (mods, vk) in fallbacks {
+                let mut candidate = config.hotkey.clone();
+                candidate.modifiers = mods;
+                candidate.vk = vk;
+                if hotkeys.apply(&candidate).is_ok() {
+                    config.hotkey = candidate;
+                    recovered = true;
+                    break;
+                }
+            }
+            if !recovered {
+                let err = format!(
+                    "تعذر تسجيل الاختصار ({}) — يمكنك اختيار اختصار آخر من الإعدادات.",
+                    config.hotkey.display_string()
+                );
+                let msg = to_wide(&err);
+                let title = to_wide("لمحة — تنبيه الاختصار");
+                MessageBoxW(
+                    HWND::default(),
+                    PCWSTR(msg.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+        }
+        let hk_str = config.hotkey.display_string();
+        if let Some(t) = &tray {
+            t.update_tooltip(&format!("لمحة — ترجمة فورية ({hk_str})"));
         }
 
         let Ok(overlay) = OverlayWindow::create(hwnd) else {
