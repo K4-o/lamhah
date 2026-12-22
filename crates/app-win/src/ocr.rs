@@ -1,0 +1,300 @@
+use crate::capture::{isolate_bright_outlined_text, BgraImage};
+use lamhah_core::lang::{ocr_candidate_score, ocr_looks_noisy, should_try_secondary_ocr};
+use lamhah_core::reflow::{order_rtl_line_words, reflow_lines, OcrLineData, OcrRect, OcrWordData};
+use std::cell::Cell;
+use std::ptr;
+use windows::core::Interface;
+use windows::Globalization::Language;
+use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
+use windows::Media::Ocr::OcrEngine;
+use windows::Storage::Streams::Buffer;
+use windows::Win32::System::WinRT::{IBufferByteAccess, RoInitialize, RO_INIT_MULTITHREADED};
+
+thread_local! {
+    static WINRT_INITIALIZED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn ensure_winrt_init() {
+    WINRT_INITIALIZED.with(|flag| {
+        if !flag.get() {
+            unsafe {
+                let _ = RoInitialize(RO_INIT_MULTITHREADED);
+            }
+            flag.set(true);
+        }
+    });
+}
+
+#[derive(Debug, Clone)]
+pub struct OcrOutput {
+    pub text: String,
+    pub used_language: String,
+}
+
+fn find_installed_engines() -> Result<(Option<(OcrEngine, String)>, Option<(OcrEngine, String)>, Vec<String>), String> {
+    let langs = OcrEngine::AvailableRecognizerLanguages()
+        .map_err(|e| format!("فشل استعلام لغات OCR في ويندوز: {}", e.message()))?;
+
+    let mut installed = Vec::new();
+    let mut en_lang: Option<(Language, String)> = None;
+    let mut latin_fallback: Option<(Language, String)> = None;
+    let mut ar_lang: Option<(Language, String)> = None;
+
+    let count = langs.Size().unwrap_or(0);
+    for i in 0..count {
+        if let Ok(lang) = langs.GetAt(i) {
+            let tag = lang.LanguageTag().map(|s| s.to_string()).unwrap_or_default();
+            let lower = tag.to_ascii_lowercase();
+            installed.push(tag.clone());
+
+            if lower.starts_with("en") && en_lang.is_none() {
+                en_lang = Some((lang, tag));
+            } else if lower.starts_with("ar") && ar_lang.is_none() {
+                ar_lang = Some((lang, tag));
+            } else if latin_fallback.is_none()
+                && (lower.starts_with("fr")
+                    || lower.starts_with("de")
+                    || lower.starts_with("es")
+                    || lower.starts_with("it")
+                    || lower.starts_with("pt")
+                    || lower.starts_with("nl")
+                    || lower.starts_with("tr"))
+            {
+                latin_fallback = Some((lang, tag));
+            }
+        }
+    }
+
+    let primary_pair = en_lang.or(latin_fallback);
+    let primary_engine = primary_pair.and_then(|(lang, tag)| {
+        OcrEngine::TryCreateFromLanguage(&lang).ok().map(|e| (e, tag))
+    });
+    let arabic_engine = ar_lang.and_then(|(lang, tag)| {
+        OcrEngine::TryCreateFromLanguage(&lang).ok().map(|e| (e, tag))
+    });
+
+    // Fallback to user profile engine if neither matched
+    if primary_engine.is_none() && arabic_engine.is_none() {
+        if let Ok(eng) = OcrEngine::TryCreateFromUserProfileLanguages() {
+            let tag = eng
+                .RecognizerLanguage()
+                .ok()
+                .and_then(|l| l.LanguageTag().ok())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "profile".to_string());
+            return Ok((Some((eng, tag)), None, installed));
+        }
+    }
+
+    Ok((primary_engine, arabic_engine, installed))
+}
+
+fn create_software_bitmap(img: &BgraImage) -> Result<SoftwareBitmap, String> {
+    let byte_len = img.pixels.len() as u32;
+    let buffer = Buffer::Create(byte_len).map_err(|e| format!("Buffer::Create: {}", e.message()))?;
+    buffer
+        .SetLength(byte_len)
+        .map_err(|e| format!("Buffer::SetLength: {}", e.message()))?;
+
+    let byte_access: IBufferByteAccess = buffer
+        .cast()
+        .map_err(|e| format!("IBufferByteAccess cast: {}", e.message()))?;
+
+    unsafe {
+        let dst = byte_access
+            .Buffer()
+            .map_err(|e| format!("IBufferByteAccess::Buffer: {}", e.message()))?;
+        ptr::copy_nonoverlapping(img.pixels.as_ptr(), dst, img.pixels.len());
+    }
+
+    SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
+        &buffer,
+        BitmapPixelFormat::Bgra8,
+        img.width as i32,
+        img.height as i32,
+        BitmapAlphaMode::Premultiplied,
+    )
+    .map_err(|e| format!("SoftwareBitmap creation failed: {}", e.message()))
+}
+
+fn run_engine(
+    engine: &OcrEngine,
+    bitmap: &SoftwareBitmap,
+    is_rtl_lang: bool,
+) -> Result<Vec<OcrLineData>, String> {
+    let result = engine
+        .RecognizeAsync(bitmap)
+        .map_err(|e| format!("RecognizeAsync: {}", e.message()))?
+        .get()
+        .map_err(|e| format!("OCR wait failed: {}", e.message()))?;
+
+    let lines_view = result
+        .Lines()
+        .map_err(|e| format!("OcrResult::Lines: {}", e.message()))?;
+    let line_count = lines_view.Size().unwrap_or(0);
+    let mut lines = Vec::with_capacity(line_count as usize);
+
+    for i in 0..line_count {
+        let Ok(line) = lines_view.GetAt(i) else {
+            continue;
+        };
+        let raw_text = line.Text().map(|s| s.to_string()).unwrap_or_default();
+        if raw_text.trim().is_empty() {
+            continue;
+        }
+
+        // Compute tight bounding box by unioning word rects (and collect words for RTL ordering)
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_r = 0.0_f32;
+        let mut max_b = 0.0_f32;
+        let mut word_items = Vec::new();
+
+        if let Ok(words) = line.Words() {
+            let wc = words.Size().unwrap_or(0);
+            for w in 0..wc {
+                if let Ok(word) = words.GetAt(w) {
+                    if let Ok(rc) = word.BoundingRect() {
+                        min_x = min_x.min(rc.X);
+                        min_y = min_y.min(rc.Y);
+                        max_r = max_r.max(rc.X + rc.Width);
+                        max_b = max_b.max(rc.Y + rc.Height);
+                        if is_rtl_lang {
+                            if let Ok(wt) = word.Text() {
+                                word_items.push(OcrWordData {
+                                    text: wt.to_string(),
+                                    rect: OcrRect {
+                                        x: rc.X,
+                                        y: rc.Y,
+                                        width: rc.Width,
+                                        height: rc.Height,
+                                    },
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Windows.Media.Ocr emits line.Text() in visual Left-to-Right order even for Arabic!
+        // Reconstruct proper Right-to-Left reading order using word BoundingRects.
+        let text = if is_rtl_lang && !word_items.is_empty() {
+            order_rtl_line_words(&word_items)
+        } else {
+            raw_text
+        };
+
+        let rect = if min_x.is_finite() && min_y.is_finite() {
+            OcrRect {
+                x: min_x,
+                y: min_y,
+                width: (max_r - min_x).max(1.0),
+                height: (max_b - min_y).max(1.0),
+            }
+        } else {
+            OcrRect {
+                x: 0.0,
+                y: (i as f32) * 24.0,
+                width: 100.0,
+                height: 20.0,
+            }
+        };
+
+        lines.push(OcrLineData { text, rect });
+    }
+
+    Ok(lines)
+}
+
+/// Runs native local Windows OCR in RAM with Dual-Pass EN/AR auto-detection,
+/// smart reflow, and a zero-overhead contrast-isolation fallback for outlined video subtitles.
+pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput, String> {
+    ensure_winrt_init();
+
+    let (primary, arabic, installed) = find_installed_engines()?;
+    if primary.is_none() && arabic.is_none() {
+        return Err(format!(
+            "لا توجد حزم لغة OCR مثبّتة في ويندوز ({:?}). أضف اللغة الإنجليزية أو العربية من إعدادات ويندوز.",
+            installed
+        ));
+    }
+
+    let (mut best_text, mut best_tag, mut best_score) =
+        recognize_bitmap_dual_pass(img, &primary, &arabic, smart_reflow)?;
+
+    // Zero-overhead fallback: ONLY runs (~25ms) when first OCR returned empty or noisy/garbled text
+    // (such as outlined white subtitles over busy video/game backgrounds like "•eæVeryone").
+    if ocr_looks_noisy(&best_text) {
+        if let Some(isolated) = isolate_bright_outlined_text(img) {
+            if let Ok((iso_text, iso_tag, iso_score)) =
+                recognize_bitmap_dual_pass(&isolated, &primary, &arabic, smart_reflow)
+            {
+                let iso_clean = !iso_text.trim().is_empty() && !ocr_looks_noisy(&iso_text);
+                let orig_noisy = ocr_looks_noisy(&best_text);
+                if !iso_text.trim().is_empty()
+                    && (iso_score > best_score || (orig_noisy && iso_clean))
+                {
+                    best_text = iso_text;
+                    best_tag = iso_tag;
+                    best_score = iso_score;
+                }
+            }
+            drop(isolated);
+        }
+    }
+
+    let _ = best_score;
+    if best_text.trim().is_empty() {
+        return Err("لم يُعثر على نص واضح داخل المنطقة المحددة".to_string());
+    }
+
+    Ok(OcrOutput {
+        text: best_text,
+        used_language: best_tag,
+    })
+}
+
+fn recognize_bitmap_dual_pass(
+    img: &BgraImage,
+    primary: &Option<(OcrEngine, String)>,
+    arabic: &Option<(OcrEngine, String)>,
+    smart_reflow: bool,
+) -> Result<(String, String, f32), String> {
+    let bitmap = create_software_bitmap(img)?;
+
+    let mut best_text = String::new();
+    let mut best_tag = String::new();
+    let mut best_score = -1.0_f32;
+
+    if let Some((eng, tag)) = primary {
+        let is_ar_eng = tag.to_ascii_lowercase().starts_with("ar");
+        if let Ok(lines) = run_engine(eng, &bitmap, is_ar_eng) {
+            let joined = reflow_lines(&lines, smart_reflow);
+            let score = ocr_candidate_score(&joined, is_ar_eng);
+            best_text = joined;
+            best_tag = tag.clone();
+            best_score = score;
+        }
+    }
+
+    // Dual-pass: if primary EN result is empty, low-confidence, or looks noisy (e.g. Arabic misread by EN), run Arabic OCR too!
+    let need_arabic =
+        primary.is_none() || should_try_secondary_ocr(&best_text) || ocr_looks_noisy(&best_text);
+    if need_arabic {
+        if let Some((ar_eng, ar_tag)) = arabic {
+            if let Ok(ar_lines) = run_engine(ar_eng, &bitmap, true) {
+                let ar_joined = reflow_lines(&ar_lines, smart_reflow);
+                let ar_score = ocr_candidate_score(&ar_joined, true);
+                if ar_score > best_score && !ar_joined.trim().is_empty() {
+                    best_text = ar_joined;
+                    best_tag = ar_tag.clone();
+                    best_score = ar_score;
+                }
+            }
+        }
+    }
+
+    drop(bitmap);
+    Ok((best_text, best_tag, best_score))
+}

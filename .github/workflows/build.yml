@@ -1,0 +1,37 @@
+name: Build Lamhah (Windows Release)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run core unit tests
+        run: cargo test -p lamhah-core
+
+      - name: Build optimized release binary
+        run: cargo build --release -p lamhah
+
+      - name: Show binary size
+        shell: pwsh
+        run: |
+          $exe = Get-Item target/release/lamhah.exe
+          Write-Output ("lamhah.exe size: {0:N2} MB" -f ($exe.Length / 1MB))
+
+      - name: Upload lamhah.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lamhah-windows-x64
+          path: target/release/lamhah.exe
