@@ -233,7 +233,7 @@ impl Default for AppConfig {
             smart_reflow: true,
             auto_start: false,
             gemini_api_key_enc: String::new(),
-            gemini_model: "gemini-2.5-flash-lite".to_string(),
+            gemini_model: "gemini-3.5-flash-lite".to_string(),
             openai_api_key_enc: String::new(),
             openai_base_url: "https://api.openai.com/v1".to_string(),
             openai_model: "gpt-4o-mini".to_string(),

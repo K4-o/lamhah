@@ -445,6 +445,48 @@ fn run_capture_and_translate(
         };
     }
 
+    // 1c. True Multimodal Gemini Vision: when Gemini AI is selected, send the cropped PNG directly
+    // from RAM so ANY language (Korean, Japanese, Chinese, handwriting, stylized fonts) is read
+    // and translated accurately in one call without local Windows OCR limitations!
+    if engine == EngineKind::Gemini {
+        let gemini_key = decrypt_secret(&cfg.gemini_api_key_enc);
+        if !gemini_key.trim().is_empty() {
+            let png_res = screenshot::encode_bgra_to_png_bytes(&raw);
+            drop(raw);
+            let outcome = match png_res {
+                Ok(png_bytes) => {
+                    let b64 = secret::b64_encode(&png_bytes);
+                    let client = WinHttpClient::new();
+                    lamhah_core::translator::gemini::translate_image(
+                        &client,
+                        &b64,
+                        cfg.target_mode,
+                        forced_target,
+                        &gemini_key,
+                        &cfg.gemini_model,
+                    )
+                }
+                Err(e) => Err(e),
+            };
+            return match outcome {
+                Ok(vis) => WorkerKind::Translation {
+                    source_text: Some(vis.source_text),
+                    update_source_box: true,
+                    engine_used: engine,
+                    target_lang: vis.result.target_lang,
+                    outcome: Ok(vis.result),
+                },
+                Err(err) => WorkerKind::Translation {
+                    source_text: None,
+                    update_source_box: true,
+                    engine_used: engine,
+                    target_lang: Lang::Arabic,
+                    outcome: Err(err),
+                },
+            };
+        }
+    }
+
     // 2. Smart RAM preprocessing (dark-mode inversion + bicubic upscale + 20px margin)
     let prepared = capture::preprocess_for_ocr(raw);
 
@@ -1024,13 +1066,20 @@ fn run_self_test() -> i32 {
         png_bytes.len() > 100 && &png_bytes[..8] == b"\x89PNG\r\n\x1a\n",
         "Saved PNG signature invalid!"
     );
+    let png_mem = screenshot::encode_bgra_to_png_bytes(&sample_shot)
+        .expect("In-RAM WIC PNG encode failed");
+    assert!(
+        png_mem.len() > 100 && &png_mem[..8] == b"\x89PNG\r\n\x1a\n",
+        "In-RAM PNG signature invalid!"
+    );
     assert!(
         screenshot::copy_image_to_clipboard(HWND::default(), &sample_shot),
         "CF_DIB clipboard copy failed"
     );
     println!(
-        "[PASS] Native Windows WIC PNG save ({} bytes) & CF_DIB clipboard copy",
-        png_bytes.len()
+        "[PASS] Native Windows WIC PNG save ({} bytes), in-RAM PNG ({} bytes) & CF_DIB clipboard copy",
+        png_bytes.len(),
+        png_mem.len()
     );
 
     // 5. Test real QR code decoding (normal light + inverted dark-mode QR!)

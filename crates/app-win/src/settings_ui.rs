@@ -1073,7 +1073,7 @@ unsafe extern "system" fn settings_wnd_proc(
                 cfg.gemini_api_key_enc = encrypt_secret(&g_key);
                 let g_model = get_edit_text(st.edt_gemini_model).trim().to_string();
                 cfg.gemini_model = if g_model.is_empty() {
-                    "gemini-2.5-flash-lite".to_string()
+                    "gemini-3.5-flash-lite".to_string()
                 } else {
                     g_model
                 };

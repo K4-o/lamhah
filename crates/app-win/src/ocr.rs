@@ -33,21 +33,28 @@ pub struct OcrOutput {
     pub used_language: String,
 }
 
-fn find_installed_engines() -> Result<(Option<(OcrEngine, String)>, Option<(OcrEngine, String)>, Vec<String>), String> {
+struct InstalledEngines {
+    primary: Option<(OcrEngine, String)>,
+    arabic: Option<(OcrEngine, String)>,
+    /// Additional installed Windows OCR languages (e.g. Korean ko-KR, Japanese ja-JP, Chinese zh-*, Russian ru-RU)
+    /// Tried ONLY as fallback when primary EN & AR return empty/noisy output (0ms overhead on normal EN/AR).
+    extras: Vec<(OcrEngine, String)>,
+}
+
+fn find_installed_engines() -> Result<InstalledEngines, String> {
     let langs = OcrEngine::AvailableRecognizerLanguages()
         .map_err(|e| format!("فشل استعلام لغات OCR في ويندوز: {}", e.message()))?;
 
-    let mut installed = Vec::new();
     let mut en_lang: Option<(Language, String)> = None;
     let mut latin_fallback: Option<(Language, String)> = None;
     let mut ar_lang: Option<(Language, String)> = None;
+    let mut extra_langs: Vec<(Language, String)> = Vec::new();
 
     let count = langs.Size().unwrap_or(0);
     for i in 0..count {
         if let Ok(lang) = langs.GetAt(i) {
             let tag = lang.LanguageTag().map(|s| s.to_string()).unwrap_or_default();
             let lower = tag.to_ascii_lowercase();
-            installed.push(tag.clone());
 
             if lower.starts_with("en") && en_lang.is_none() {
                 en_lang = Some((lang, tag));
@@ -63,20 +70,28 @@ fn find_installed_engines() -> Result<(Option<(OcrEngine, String)>, Option<(OcrE
                     || lower.starts_with("tr"))
             {
                 latin_fallback = Some((lang, tag));
+            } else if !lower.starts_with("en") && !lower.starts_with("ar") {
+                extra_langs.push((lang, tag));
             }
         }
     }
 
     let primary_pair = en_lang.or(latin_fallback);
-    let primary_engine = primary_pair.and_then(|(lang, tag)| {
+    let primary = primary_pair.and_then(|(lang, tag)| {
         OcrEngine::TryCreateFromLanguage(&lang).ok().map(|e| (e, tag))
     });
-    let arabic_engine = ar_lang.and_then(|(lang, tag)| {
+    let arabic = ar_lang.and_then(|(lang, tag)| {
         OcrEngine::TryCreateFromLanguage(&lang).ok().map(|e| (e, tag))
     });
+    let extras: Vec<(OcrEngine, String)> = extra_langs
+        .into_iter()
+        .filter_map(|(lang, tag)| {
+            OcrEngine::TryCreateFromLanguage(&lang).ok().map(|e| (e, tag))
+        })
+        .collect();
 
-    // Fallback to user profile engine if neither matched
-    if primary_engine.is_none() && arabic_engine.is_none() {
+    // Fallback to user profile engine if nothing matched
+    if primary.is_none() && arabic.is_none() && extras.is_empty() {
         if let Ok(eng) = OcrEngine::TryCreateFromUserProfileLanguages() {
             let tag = eng
                 .RecognizerLanguage()
@@ -84,11 +99,19 @@ fn find_installed_engines() -> Result<(Option<(OcrEngine, String)>, Option<(OcrE
                 .and_then(|l| l.LanguageTag().ok())
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| "profile".to_string());
-            return Ok((Some((eng, tag)), None, installed));
+            return Ok(InstalledEngines {
+                primary: Some((eng, tag)),
+                arabic: None,
+                extras: Vec::new(),
+            });
         }
     }
 
-    Ok((primary_engine, arabic_engine, installed))
+    Ok(InstalledEngines {
+        primary,
+        arabic,
+        extras,
+    })
 }
 
 fn create_software_bitmap(img: &BgraImage) -> Result<SoftwareBitmap, String> {
@@ -232,8 +255,8 @@ pub fn list_installed_ocr_languages() -> Vec<String> {
 pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput, String> {
     ensure_winrt_init();
 
-    let (primary, arabic, _installed) = find_installed_engines()?;
-    if primary.is_none() && arabic.is_none() {
+    let engines = find_installed_engines()?;
+    if engines.primary.is_none() && engines.arabic.is_none() && engines.extras.is_empty() {
         return Err(
             "لا توجد حزم لغة قراءة نصوص (OCR) مثبّتة في ويندوز.\nأضف اللغة الإنجليزية أو العربية من: إعدادات ويندوز ← الوقت واللغة ← اللغة."
                 .to_string(),
@@ -241,7 +264,7 @@ pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput
     }
 
     let (mut best_text, mut best_tag, mut best_score) =
-        recognize_bitmap_dual_pass(img, &primary, &arabic, smart_reflow)?;
+        recognize_bitmap_dual_pass(img, &engines, smart_reflow)?;
 
     // Zero-overhead fallbacks: ONLY run when first OCR returned empty/noisy text OR ruled notebook lines are detected
     let initial_noisy = ocr_looks_noisy(&best_text);
@@ -250,7 +273,7 @@ pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput
     if initial_noisy {
         if let Some(isolated) = isolate_bright_outlined_text(img) {
             if let Ok((iso_text, iso_tag, iso_score)) =
-                recognize_bitmap_dual_pass(&isolated, &primary, &arabic, smart_reflow)
+                recognize_bitmap_dual_pass(&isolated, &engines, smart_reflow)
             {
                 let iso_clean = !iso_text.trim().is_empty() && !ocr_looks_noisy(&iso_text);
                 if !iso_text.trim().is_empty()
@@ -268,7 +291,7 @@ pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput
     if initial_noisy || ruled_paper {
         if let Some(cleaned) = clean_ruled_paper_and_ink(img) {
             if let Ok((cln_text, cln_tag, cln_score)) =
-                recognize_bitmap_dual_pass(&cleaned, &primary, &arabic, smart_reflow)
+                recognize_bitmap_dual_pass(&cleaned, &engines, smart_reflow)
             {
                 let cln_clean = !cln_text.trim().is_empty() && !ocr_looks_noisy(&cln_text);
                 if !cln_text.trim().is_empty()
@@ -296,8 +319,7 @@ pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput
 
 fn recognize_bitmap_dual_pass(
     img: &BgraImage,
-    primary: &Option<(OcrEngine, String)>,
-    arabic: &Option<(OcrEngine, String)>,
+    engines: &InstalledEngines,
     smart_reflow: bool,
 ) -> Result<(String, String, f32), String> {
     let bitmap = create_software_bitmap(img)?;
@@ -306,7 +328,7 @@ fn recognize_bitmap_dual_pass(
     let mut best_tag = String::new();
     let mut best_score = -1.0_f32;
 
-    if let Some((eng, tag)) = primary {
+    if let Some((eng, tag)) = &engines.primary {
         let is_ar_eng = tag.to_ascii_lowercase().starts_with("ar");
         if let Ok(lines) = run_engine(eng, &bitmap, is_ar_eng) {
             let joined = reflow_lines(&lines, smart_reflow);
@@ -318,10 +340,10 @@ fn recognize_bitmap_dual_pass(
     }
 
     // Dual-pass: if primary EN result is empty, low-confidence, or looks noisy (e.g. Arabic misread by EN), run Arabic OCR too!
-    let need_arabic =
-        primary.is_none() || should_try_secondary_ocr(&best_text) || ocr_looks_noisy(&best_text);
-    if need_arabic {
-        if let Some((ar_eng, ar_tag)) = arabic {
+    let need_secondary =
+        engines.primary.is_none() || should_try_secondary_ocr(&best_text) || ocr_looks_noisy(&best_text);
+    if need_secondary {
+        if let Some((ar_eng, ar_tag)) = &engines.arabic {
             if let Ok(ar_lines) = run_engine(ar_eng, &bitmap, true) {
                 let ar_joined = reflow_lines(&ar_lines, smart_reflow);
                 let ar_score = ocr_candidate_score(&ar_joined, true);
@@ -329,6 +351,24 @@ fn recognize_bitmap_dual_pass(
                     best_text = ar_joined;
                     best_tag = ar_tag.clone();
                     best_score = ar_score;
+                }
+            }
+        }
+    }
+
+    // Extra installed Windows OCR languages (e.g. Korean ko-KR, Japanese ja-JP, Chinese zh-*, Russian ru-RU):
+    // ONLY tried if EN & AR still look weak/noisy (0ms overhead on normal EN/AR!).
+    if !engines.extras.is_empty()
+        && (best_text.trim().is_empty() || best_score < 8.0 || ocr_looks_noisy(&best_text))
+    {
+        for (ex_eng, ex_tag) in &engines.extras {
+            if let Ok(ex_lines) = run_engine(ex_eng, &bitmap, false) {
+                let ex_joined = reflow_lines(&ex_lines, smart_reflow);
+                let ex_score = ocr_candidate_score(&ex_joined, false);
+                if ex_score > best_score && !ex_joined.trim().is_empty() {
+                    best_text = ex_joined;
+                    best_tag = ex_tag.clone();
+                    best_score = ex_score;
                 }
             }
         }

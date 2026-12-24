@@ -333,7 +333,7 @@ pub fn ocr_candidate_score(text: &str, is_arabic_engine: bool) -> f32 {
     let primary_ratio = primary_letters as f32 / c.total_non_ws as f32;
     let symbol_ratio = (symbols + artifact_count * 2) as f32 / c.total_non_ws as f32;
 
-    // Count real multi-char words in the expected script (pure ASCII for EN gets full credit)
+    // Count real multi-char words in the expected script (supports EN, AR, Korean/CJK/Cyrillic!)
     let good_words = trimmed
         .split_whitespace()
         .filter(|w| {
@@ -343,7 +343,9 @@ pub fn ocr_candidate_score(text: &str, is_arabic_engine: bool) -> f32 {
                     if is_arabic_engine {
                         is_arabic_char(ch)
                     } else {
-                        ch.is_ascii_alphabetic() || ch.is_ascii_digit()
+                        ch.is_ascii_alphabetic()
+                            || ch.is_ascii_digit()
+                            || (ch.is_alphabetic() && !is_arabic_char(ch) && !matches!(ch, '\u{00C0}'..='\u{024F}'))
                     }
                 })
                 .count();

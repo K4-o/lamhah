@@ -26,6 +26,7 @@ use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
     IWICImagingFactory, WICBitmapEncoderNoCache,
 };
+use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
@@ -33,7 +34,9 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Controls::Dialogs::{
     GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
@@ -887,6 +890,70 @@ pub fn save_bgra_as_png(img: &BgraImage, path: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Encodes a BGRA32 image directly into PNG bytes in RAM using native Windows WIC (zero disk files!).
+pub fn encode_bgra_to_png_bytes(img: &BgraImage) -> Result<Vec<u8>, String> {
+    if img.width == 0 || img.height == 0 {
+        return Err("صورة فارغة".to_string());
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("WIC factory: {}", e.message()))?;
+
+        let mem_stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)
+            .map_err(|e| format!("CreateStreamOnHGlobal: {}", e.message()))?;
+
+        let encoder = factory
+            .CreateEncoder(&GUID_ContainerFormatPng, ptr::null())
+            .map_err(|e| format!("WIC PNG encoder: {}", e.message()))?;
+        encoder
+            .Initialize(&mem_stream, WICBitmapEncoderNoCache)
+            .map_err(|e| format!("WIC encoder init: {}", e.message()))?;
+
+        let mut frame = None;
+        encoder
+            .CreateNewFrame(&mut frame, ptr::null_mut())
+            .map_err(|e| format!("WIC CreateNewFrame: {}", e.message()))?;
+        let frame = frame.ok_or_else(|| "WIC frame is null".to_string())?;
+        frame
+            .Initialize(None)
+            .map_err(|e| format!("WIC frame init: {}", e.message()))?;
+        frame
+            .SetSize(img.width, img.height)
+            .map_err(|e| format!("WIC SetSize: {}", e.message()))?;
+
+        let mut fmt = GUID_WICPixelFormat32bppBGRA;
+        frame
+            .SetPixelFormat(&mut fmt)
+            .map_err(|e| format!("WIC SetPixelFormat: {}", e.message()))?;
+
+        frame
+            .WritePixels(img.height, img.width * 4, &img.pixels)
+            .map_err(|e| format!("WIC WritePixels: {}", e.message()))?;
+        frame
+            .Commit()
+            .map_err(|e| format!("WIC frame commit: {}", e.message()))?;
+        encoder
+            .Commit()
+            .map_err(|e| format!("WIC encoder commit: {}", e.message()))?;
+
+        let hglobal = GetHGlobalFromStream(&mem_stream)
+            .map_err(|e| format!("GetHGlobalFromStream: {}", e.message()))?;
+        let size = GlobalSize(hglobal);
+        if size == 0 {
+            return Err("فشل ترميز PNG في الرام".to_string());
+        }
+        let ptr_data = GlobalLock(hglobal) as *const u8;
+        if ptr_data.is_null() {
+            return Err("GlobalLock failed".to_string());
+        }
+        let bytes = std::slice::from_raw_parts(ptr_data, size).to_vec();
+        let _ = GlobalUnlock(hglobal);
+        Ok(bytes)
+    }
 }
 
 fn default_pictures_dir() -> Option<String> {
