@@ -9,8 +9,8 @@
 ## التحميل
 
 <p>
-  <a href="https://github.com/K4-o/lamhah/releases/download/v1.0.0/Lamhah-v1.0.0-win64-setup.exe">
-    <img src="https://img.shields.io/badge/Download_for_Windows-v1.0.0-4F46E5?style=for-the-badge&logo=windows&logoColor=white" height="44" alt="Download Lamhah for Windows" />
+  <a href="https://github.com/K4-o/lamhah/releases/download/v1.0.1/Lamhah-v1.0.1-win64-setup.exe">
+    <img src="https://img.shields.io/badge/Download_for_Windows-v1.0.1-4F46E5?style=for-the-badge&logo=windows&logoColor=white" height="44" alt="Download Lamhah for Windows" />
   </a>
 </p>
 
@@ -20,9 +20,21 @@
 
 - **ترجمة الشاشة (`Alt + Q`):** حدد أي نص على الشاشة (صور، PDF، فيديو، ألعاب) وتطلع لك الترجمة مباشرة. تقدر تعدل النص الملتقط لو فيه حرف غلط وتتحدث الترجمة تلقائياً.
 - **قراءة QR تلقائياً:** بنفس اختصار الترجمة، حدد أي كود QR ويقرأه بدون إنترنت.
-- **لقط الشاشة (`Alt + S`):** يجمّد الشاشة عشان تلتقط بسهولة، مع خيارات النسخ، الحفظ، أو معاينة سريعة للرسم والطمس والقص.
-- **خيارات متقدمة (اختيارية):** يشتغل مجاناً مباشرة، وإذا حبيت تقدر تربطه بمفتاح Gemini أو OpenAI من الإعدادات.
+- **لقط الشاشة (`Alt + S`):** يجمّد الشاشة عشان تلتقط بسهولة، وبعد التحديد اضغط `C` أو `Enter` للنسخ، `S` للحفظ، أو `E` للمعاينة والتعديل (أو بالماوس).
+- **خيارات متقدمة (اختيارية):** يشتغل مجاناً مباشرة، وإذا حبيت تقدر تربطه بمفتاح Gemini أو OpenAI من الإعدادات لقراءة وترجمة كل اللغات (مثل الكوري والياباني والخط اليدوي).
 - **تحديثات تلقائية:** يتحقق من التحديثات الجديدة من GitHub Releases مباشرة.
+
+<details>
+<summary><strong>كيف تربطه بمفتاح Gemini المجاني؟ (خطوات سريعة — اختياري)</strong></summary>
+
+1. افتح [Google AI Studio](https://aistudio.google.com/apikey) وسجّل الدخول بحسابك في قوقل.
+2. اضغط **Create API Key** ثم انسخ المفتاح.
+3. في «لمحة»، افتح **الإعدادات** (كليك يمين على أيقونة البرنامج بجانب الساعة) ثم اضغط **خيارات متقدمة: الذكاء الاصطناعي**.
+4. غيّر محرك الترجمة إلى **Gemini AI**، الصق المفتاح في خانة **مفتاح Gemini**، واضغط **حفظ التغييرات**.
+
+*(المفتاح يُحفظ مشفّراً على جهازك فقط).*
+
+</details>
 
 ## متطلبات بسيطة
 

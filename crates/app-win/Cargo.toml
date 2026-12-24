@@ -1,6 +1,6 @@
 [package]
 name = "lamhah"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Lamhah (لمحة) — Ultra-lightweight instant screen translator, offline QR reader, and quick capture tool for Windows"
 license = "MIT"

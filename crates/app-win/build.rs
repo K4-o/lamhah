@@ -88,16 +88,23 @@ fn build_string_entry(key: &str, val: &str) -> Vec<u8> {
 }
 
 fn build_version_info() -> Vec<u8> {
+    let major: u16 = env::var("CARGO_PKG_VERSION_MAJOR").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let minor: u16 = env::var("CARGO_PKG_VERSION_MINOR").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let patch: u16 = env::var("CARGO_PKG_VERSION_PATCH").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let ver_str = format!("{major}.{minor}.{patch}.0");
+    let ver_ms: u32 = ((major as u32) << 16) | (minor as u32);
+    let ver_ls: u32 = (patch as u32) << 16;
+
     // 1. Build StringTable ("040904B0" = US English, Unicode)
     let pairs = [
         ("CompanyName", "Lamhah"),
         ("FileDescription", "Lamhah — Instant Screen Translator & Capture"),
-        ("FileVersion", "1.0.0.0"),
+        ("FileVersion", ver_str.as_str()),
         ("InternalName", "lamhah"),
         ("LegalCopyright", "Copyright (c) 2026 Lamhah"),
         ("OriginalFilename", "lamhah.exe"),
         ("ProductName", "Lamhah (لمحة)"),
-        ("ProductVersion", "1.0.0.0"),
+        ("ProductVersion", ver_str.as_str()),
     ];
 
     let mut st = Vec::new();
@@ -150,10 +157,10 @@ fn build_version_info() -> Vec<u8> {
     let mut ffi = Vec::with_capacity(52);
     ffi.extend_from_slice(&0xFEEF04BDu32.to_le_bytes()); // dwSignature
     ffi.extend_from_slice(&0x00010000u32.to_le_bytes()); // dwStrucVersion
-    ffi.extend_from_slice(&0x00010000u32.to_le_bytes()); // dwFileVersionMS = 1.0
-    ffi.extend_from_slice(&0x00000000u32.to_le_bytes()); // dwFileVersionLS = 0.0
-    ffi.extend_from_slice(&0x00010000u32.to_le_bytes()); // dwProductVersionMS = 1.0
-    ffi.extend_from_slice(&0x00000000u32.to_le_bytes()); // dwProductVersionLS = 0.0
+    ffi.extend_from_slice(&ver_ms.to_le_bytes()); // dwFileVersionMS
+    ffi.extend_from_slice(&ver_ls.to_le_bytes()); // dwFileVersionLS
+    ffi.extend_from_slice(&ver_ms.to_le_bytes()); // dwProductVersionMS
+    ffi.extend_from_slice(&ver_ls.to_le_bytes()); // dwProductVersionLS
     ffi.extend_from_slice(&0x0000003Fu32.to_le_bytes()); // dwFileFlagsMask
     ffi.extend_from_slice(&0x00000000u32.to_le_bytes()); // dwFileFlags
     ffi.extend_from_slice(&0x00040004u32.to_le_bytes()); // dwFileOS = VOS_NT_WINDOWS32
