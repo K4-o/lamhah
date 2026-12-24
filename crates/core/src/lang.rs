@@ -165,6 +165,9 @@ pub fn ocr_looks_noisy(text: &str) -> bool {
                 | '¢'
                 | '£'
                 | '¥'
+                | '■'
+                | '▪'
+                | '□'
                 | 'æ'
                 | 'Æ'
                 | 'œ'
@@ -209,6 +212,20 @@ pub fn ocr_looks_noisy(text: &str) -> bool {
         if !common_tlds.iter().any(|tld| lower.contains(tld)) {
             return true;
         }
+    }
+
+    // Glued '=' or '+' directly against letters with mixed case (e.g. "MairvPoints=" from ruled notebook lines)
+    let glued_math_noise = trimmed.split_whitespace().any(|w| {
+        let cs: Vec<char> = w.chars().collect();
+        let has_eq_or_plus = cs.contains(&'=') || cs.contains(&'+');
+        let has_alpha = cs.iter().any(|c| c.is_ascii_alphabetic());
+        let has_mid_upper = cs
+            .windows(2)
+            .any(|pair| pair[0].is_ascii_lowercase() && pair[1].is_ascii_uppercase());
+        has_eq_or_plus && has_alpha && (has_mid_upper || cs.ends_with(&['=']) || cs.starts_with(&['+']))
+    });
+    if glued_math_noise {
+        return true;
     }
 
     // Check for garbled short tokens: stray punctuation letters ("b,", "d!"), weird hyphenated case ("I-Oyo"),
@@ -422,8 +439,11 @@ mod tests {
         assert!(ocr_looks_noisy("smeVeryone"));
         assert!(ocr_looks_noisy("going.to everyonejright.now"));
         assert!(ocr_looks_noisy("Windows 10 d! I-Oyo"));
+        assert!(ocr_looks_noisy(": ■ابwrا ملىى"));
+        assert!(ocr_looks_noisy("reduction\n-4 MairvPoints= + Examples Conclusion"));
         assert!(!ocr_looks_noisy("everyone"));
         assert!(!ocr_looks_noisy("visit example.com today"));
+        assert!(!ocr_looks_noisy("How to Write: Start with a short introduction."));
         assert!(ocr_candidate_score("everyone", false) > ocr_candidate_score("•eæVeryone", false));
     }
 }

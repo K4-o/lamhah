@@ -1,4 +1,6 @@
-use crate::capture::{isolate_bright_outlined_text, BgraImage};
+use crate::capture::{
+    clean_ruled_paper_and_ink, has_horizontal_ruled_lines, isolate_bright_outlined_text, BgraImage,
+};
 use lamhah_core::lang::{ocr_candidate_score, ocr_looks_noisy, should_try_secondary_ocr};
 use lamhah_core::reflow::{order_rtl_line_words, reflow_lines, OcrLineData, OcrRect, OcrWordData};
 use std::cell::Cell;
@@ -241,17 +243,18 @@ pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput
     let (mut best_text, mut best_tag, mut best_score) =
         recognize_bitmap_dual_pass(img, &primary, &arabic, smart_reflow)?;
 
-    // Zero-overhead fallback: ONLY runs (~25ms) when first OCR returned empty or noisy/garbled text
-    // (such as outlined white subtitles over busy video/game backgrounds like "•eæVeryone").
-    if ocr_looks_noisy(&best_text) {
+    // Zero-overhead fallbacks: ONLY run when first OCR returned empty/noisy text OR ruled notebook lines are detected
+    let initial_noisy = ocr_looks_noisy(&best_text);
+    let ruled_paper = has_horizontal_ruled_lines(img);
+
+    if initial_noisy {
         if let Some(isolated) = isolate_bright_outlined_text(img) {
             if let Ok((iso_text, iso_tag, iso_score)) =
                 recognize_bitmap_dual_pass(&isolated, &primary, &arabic, smart_reflow)
             {
                 let iso_clean = !iso_text.trim().is_empty() && !ocr_looks_noisy(&iso_text);
-                let orig_noisy = ocr_looks_noisy(&best_text);
                 if !iso_text.trim().is_empty()
-                    && (iso_score > best_score || (orig_noisy && iso_clean))
+                    && (iso_score > best_score || (ocr_looks_noisy(&best_text) && iso_clean))
                 {
                     best_text = iso_text;
                     best_tag = iso_tag;
@@ -259,6 +262,24 @@ pub fn recognize_in_ram(img: &BgraImage, smart_reflow: bool) -> Result<OcrOutput
                 }
             }
             drop(isolated);
+        }
+    }
+
+    if initial_noisy || ruled_paper {
+        if let Some(cleaned) = clean_ruled_paper_and_ink(img) {
+            if let Ok((cln_text, cln_tag, cln_score)) =
+                recognize_bitmap_dual_pass(&cleaned, &primary, &arabic, smart_reflow)
+            {
+                let cln_clean = !cln_text.trim().is_empty() && !ocr_looks_noisy(&cln_text);
+                if !cln_text.trim().is_empty()
+                    && (cln_score > best_score || (ocr_looks_noisy(&best_text) && cln_clean))
+                {
+                    best_text = cln_text;
+                    best_tag = cln_tag;
+                    best_score = cln_score;
+                }
+            }
+            drop(cleaned);
         }
     }
 
