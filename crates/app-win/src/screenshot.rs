@@ -43,7 +43,9 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::Shell::{FOLDERID_Pictures, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetWindowLongPtrW, IsWindowVisible, KillTimer, LoadCursorW,
@@ -152,9 +154,9 @@ impl BarState {
         let pad_y = self.sc(7);
         let gap = self.sc(6);
         let btn_h = self.height - pad_y * 2;
-        let copy_w = self.sc(74);
-        let save_w = self.sc(72);
-        let prev_w = self.sc(80);
+        let copy_w = self.sc(86);
+        let save_w = self.sc(82);
+        let prev_w = self.sc(96);
         let close_w = self.sc(28);
 
         let mut x = pad_x;
@@ -232,7 +234,7 @@ impl ScreenshotBar {
                 WS_POPUP,
                 0,
                 0,
-                288,
+                326,
                 42,
                 None,
                 HMENU::default(),
@@ -267,7 +269,7 @@ impl ScreenshotBar {
                 dpi,
                 dark,
                 accent,
-                width: (288 * dpi + 48) / 96,
+                width: (326 * dpi + 48) / 96,
                 height: (42 * dpi + 48) / 96,
                 hovered: BarBtn::None,
                 tracking_mouse: false,
@@ -336,7 +338,43 @@ impl ScreenshotBar {
                 SWP_SHOWWINDOW,
             );
             let _ = SetForegroundWindow(self.hwnd);
+            let _ = SetFocus(self.hwnd);
             let _ = InvalidateRect(self.hwnd, None, true);
+        }
+    }
+
+    /// Handles instant single-key or Ctrl shortcuts while ScreenshotBar is visible:
+    /// - `C`, `Enter`, or `Space` (or `Ctrl+C`): Copy immediately
+    /// - `S` (or `Ctrl+S`): Save PNG dialog immediately
+    /// - `E` or `P`: Open Preview & Micro-Editor immediately
+    pub fn handle_shortcut(&self, vk: u16) -> bool {
+        unsafe {
+            let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut BarState;
+            if ptr.is_null() {
+                return false;
+            }
+            let st = &mut *ptr;
+            if st.status_flash.is_some() || st.saving_dialog_open {
+                return false;
+            }
+            match vk {
+                0x43 | 0x0D | 0x20 => {
+                    // C, Enter, Space -> Instant Copy
+                    perform_bar_copy(self.hwnd, st);
+                    true
+                }
+                0x53 => {
+                    // S -> Instant Save PNG
+                    perform_bar_save(self.hwnd, st);
+                    true
+                }
+                0x45 | 0x50 => {
+                    // E or P -> Open Preview & Editor
+                    perform_bar_preview(self.hwnd, st);
+                    true
+                }
+                _ => false,
+            }
         }
     }
 }
@@ -524,7 +562,7 @@ unsafe extern "system" fn shot_bar_wnd_proc(
                         hdc,
                         &st.rc_copy,
                         Some(IconKind::Copy),
-                        "نسخ",
+                        "نسخ · C",
                         copy_bg,
                         pal.accent_text,
                         rad,
@@ -540,7 +578,7 @@ unsafe extern "system" fn shot_bar_wnd_proc(
                         hdc,
                         &st.rc_save,
                         Some(IconKind::Save),
-                        "حفظ",
+                        "حفظ · S",
                         save_bg,
                         pal.text,
                         rad,
@@ -556,7 +594,7 @@ unsafe extern "system" fn shot_bar_wnd_proc(
                         hdc,
                         &st.rc_preview,
                         Some(IconKind::Preview),
-                        "معاينة",
+                        "معاينة · E",
                         prev_bg,
                         pal.text,
                         rad,
@@ -668,69 +706,9 @@ unsafe extern "system" fn shot_bar_wnd_proc(
                 let x = (lparam.0 & 0xFFFF) as i16 as i32;
                 let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
                 match st.hit_test(x, y) {
-                    BarBtn::Copy => {
-                        if let Some(img) = st.image.take() {
-                            let ok = copy_image_to_clipboard(hwnd, &img);
-                            drop(img); // Immediately zero & free from RAM
-                            if ok {
-                                st.status_flash = Some("تم نسخ اللقطة");
-                                let _ = InvalidateRect(hwnd, None, false);
-                                let _ = SetTimer(hwnd, TIMER_AUTO_CLOSE, 650, None);
-                            } else {
-                                let _ = ShowWindow(hwnd, SW_HIDE);
-                            }
-                        }
-                    }
-                    BarBtn::Save => {
-                        if st.image.is_some() {
-                            st.saving_dialog_open = true;
-                            let path_opt = prompt_save_png_dialog(hwnd);
-                            st.saving_dialog_open = false;
-
-                            if let Some(path) = path_opt {
-                                if let Some(img) = st.image.take() {
-                                    let res = save_bgra_as_png(&img, &path);
-                                    drop(img);
-                                    match res {
-                                        Ok(()) => {
-                                            st.status_flash = Some("تم حفظ اللقطة");
-                                            let _ = InvalidateRect(hwnd, None, false);
-                                            let _ = SetTimer(hwnd, TIMER_AUTO_CLOSE, 750, None);
-                                        }
-                                        Err(e) => {
-                                            let msg = to_wide(&format!("تعذر حفظ الصورة: {e}"));
-                                            let title = to_wide("لمحة — خطأ الحفظ");
-                                            MessageBoxW(
-                                                hwnd,
-                                                PCWSTR(msg.as_ptr()),
-                                                PCWSTR(title.as_ptr()),
-                                                MB_OK | MB_ICONWARNING,
-                                            );
-                                            let _ = ShowWindow(hwnd, SW_HIDE);
-                                        }
-                                    }
-                                }
-                            } else {
-                                // User cancelled Save dialog -> keep bar open so they can still Copy!
-                                let _ = SetForegroundWindow(hwnd);
-                            }
-                        }
-                    }
-                    BarBtn::Preview => {
-                        if let Some(img) = st.image.take() {
-                            let anchor = st.anchor;
-                            let main = st.main_hwnd;
-                            let _ = KillTimer(hwnd, TIMER_AUTO_CLOSE);
-                            let _ = ShowWindow(hwnd, SW_HIDE);
-                            let payload = Box::new(PreviewPayload { anchor, image: img });
-                            let _ = PostMessageW(
-                                main,
-                                WM_SHOT_OPEN_PREVIEW,
-                                WPARAM(0),
-                                LPARAM(Box::into_raw(payload) as isize),
-                            );
-                        }
-                    }
+                    BarBtn::Copy => perform_bar_copy(hwnd, st),
+                    BarBtn::Save => perform_bar_save(hwnd, st),
+                    BarBtn::Preview => perform_bar_preview(hwnd, st),
                     BarBtn::Close => {
                         st.image = None;
                         let _ = ShowWindow(hwnd, SW_HIDE);
@@ -762,6 +740,74 @@ unsafe extern "system" fn shot_bar_wnd_proc(
     }
 
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+unsafe fn perform_bar_copy(hwnd: HWND, st: &mut BarState) {
+    if let Some(img) = st.image.take() {
+        let ok = copy_image_to_clipboard(hwnd, &img);
+        drop(img); // Immediately zero & free from RAM
+        if ok {
+            st.status_flash = Some("تم نسخ اللقطة");
+            let _ = InvalidateRect(hwnd, None, false);
+            let _ = SetTimer(hwnd, TIMER_AUTO_CLOSE, 650, None);
+        } else {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+unsafe fn perform_bar_save(hwnd: HWND, st: &mut BarState) {
+    if st.image.is_none() {
+        return;
+    }
+    st.saving_dialog_open = true;
+    let path_opt = prompt_save_png_dialog(hwnd);
+    st.saving_dialog_open = false;
+
+    if let Some(path) = path_opt {
+        if let Some(img) = st.image.take() {
+            let res = save_bgra_as_png(&img, &path);
+            drop(img);
+            match res {
+                Ok(()) => {
+                    st.status_flash = Some("تم حفظ اللقطة");
+                    let _ = InvalidateRect(hwnd, None, false);
+                    let _ = SetTimer(hwnd, TIMER_AUTO_CLOSE, 750, None);
+                }
+                Err(e) => {
+                    let msg = to_wide(&format!("تعذر حفظ الصورة: {e}"));
+                    let title = to_wide("لمحة — خطأ الحفظ");
+                    MessageBoxW(
+                        hwnd,
+                        PCWSTR(msg.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONWARNING,
+                    );
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+        }
+    } else {
+        // User cancelled Save dialog -> keep bar open & focused so they can still Copy!
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(hwnd);
+    }
+}
+
+unsafe fn perform_bar_preview(hwnd: HWND, st: &mut BarState) {
+    if let Some(img) = st.image.take() {
+        let anchor = st.anchor;
+        let main = st.main_hwnd;
+        let _ = KillTimer(hwnd, TIMER_AUTO_CLOSE);
+        let _ = ShowWindow(hwnd, SW_HIDE);
+        let payload = Box::new(PreviewPayload { anchor, image: img });
+        let _ = PostMessageW(
+            main,
+            WM_SHOT_OPEN_PREVIEW,
+            WPARAM(0),
+            LPARAM(Box::into_raw(payload) as isize),
+        );
+    }
 }
 
 /// Copies a BGRA32 image to the Windows Clipboard as standard bottom-up CF_DIB (universal paste!).

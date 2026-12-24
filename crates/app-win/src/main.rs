@@ -1632,6 +1632,12 @@ fn main() {
                         continue;
                     }
                 }
+                // Instant single-key / Ctrl shortcuts while Screenshot floating bar is open (C/Enter=Copy, S=Save, E=Preview)
+                if st.shot_bar.is_visible() && st.shot_bar.is_self(msg.hwnd) {
+                    if st.shot_bar.handle_shortcut(vk) {
+                        continue;
+                    }
+                }
                 // Ctrl+Z / Ctrl+C / Ctrl+S shortcuts inside Preview window
                 if st.preview.is_visible() && st.preview.is_self(msg.hwnd) {
                     let ctrl_down = (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
