@@ -1511,14 +1511,9 @@ fn main() {
             return;
         };
 
-        // When launched manually (not via Windows Startup --silent), show instant visual confirmation!
+        // When launched manually (not via Windows Startup --silent), show ONLY our clean centered welcome card
+        // (no noisy redundant Windows toast notification at bottom-right!)
         if !silent_start {
-            if let Some(t) = &tray {
-                t.show_balloon(
-                    "لمحة جاهز للاستخدام",
-                    &format!("الترجمة و QR: {hk_str}  •  لقط الشاشة: {shot_hk_str}"),
-                );
-            }
             card.show_welcome(&hk_str, &shot_hk_str, config.theme, config.accent);
         }
 

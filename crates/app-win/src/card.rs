@@ -615,7 +615,7 @@ impl TranslationCard {
             st.layout_header_buttons();
             let _ = ShowWindow(st.source_rich, SW_HIDE);
 
-            // Place cleanly at bottom-right above the taskbar (near the system clock!)
+            // Place cleanly centered horizontally and slightly above vertical center (zero overlap with Windows notifications!)
             let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -623,9 +623,11 @@ impl TranslationCard {
             };
             let (x, y) = if GetMonitorInfoW(mon, &mut mi).as_bool() {
                 let w = mi.rcWork;
-                (w.right - st.width - st.scale(16), w.bottom - st.height - st.scale(16))
+                let cx = w.left + ((w.right - w.left) - st.width) / 2;
+                let cy = w.top + (((w.bottom - w.top) - st.height) * 38) / 100;
+                (cx.max(w.left + st.scale(16)), cy.max(w.top + st.scale(24)))
             } else {
-                (40, 40)
+                (120, 120)
             };
 
             let _ = SetWindowPos(
