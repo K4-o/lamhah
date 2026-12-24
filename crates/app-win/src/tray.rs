@@ -124,13 +124,13 @@ pub fn show_context_menu(
             return;
         };
 
-        let capture_label = to_wide(&format!("ترجمة منطقة من الشاشة  ({translate_hk})"));
-        let shot_label = to_wide(&format!("لقطة شاشة سريعة  ({screenshot_hk})"));
-        let settings_label = to_wide("الإعدادات...");
-        let autostart_label = to_wide("تشغيل تلقائي مع ويندوز");
-        let update_label = to_wide("التحقق من التحديثات...");
+        let capture_label = to_wide(&format!("ترجمة منطقة  ({translate_hk})"));
+        let shot_label = to_wide(&format!("لقطة شاشة  ({screenshot_hk})"));
+        let settings_label = to_wide("الإعدادات");
+        let autostart_label = to_wide("التشغيل مع ويندوز");
+        let update_label = to_wide("التحقق من التحديثات");
         let about_label = to_wide(concat!("حول لمحة (v", env!("CARGO_PKG_VERSION"), ")"));
-        let exit_label = to_wide("خروج");
+        let exit_label = to_wide("إغلاق");
 
         let _ = AppendMenuW(menu, MF_STRING, CMD_CAPTURE, PCWSTR(capture_label.as_ptr()));
         let _ = AppendMenuW(menu, MF_STRING, CMD_SCREENSHOT, PCWSTR(shot_label.as_ptr()));

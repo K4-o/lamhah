@@ -54,7 +54,7 @@ pub enum AccentColor {
 
 impl Default for AccentColor {
     fn default() -> Self {
-        Self::Sky
+        Self::Violet
     }
 }
 
@@ -65,7 +65,7 @@ impl AccentColor {
             AccentColor::Sky => (14, 165, 233),     // #0EA5E9 airy sky
             AccentColor::Blue => (37, 99, 235),     // #2563EB royal blue
             AccentColor::Emerald => (16, 185, 129), // #10B981 fresh emerald
-            AccentColor::Violet => (139, 92, 246),  // #8B5CF6 soft violet
+            AccentColor::Violet => (108, 92, 231),  // #6C5CE7 luminous indigo-violet
             AccentColor::Rose => (244, 63, 94),     // #F43F5E crisp rose
             AccentColor::Amber => (245, 158, 11),   // #F59E0B warm amber
             AccentColor::Slate => (100, 116, 139),  // #64748B stealth slate

@@ -84,14 +84,14 @@ fn prev_palette(dark: bool, accent: AccentColor) -> PrevPalette {
     let acc = accent.colorref();
     if dark {
         PrevPalette {
-            header_bg: 0x00_26_1E_1A,
-            canvas_bg: 0x00_16_12_10,
-            border: 0x00_42_36_2E,
-            divider: 0x00_34_2B_24,
-            text: 0x00_F9_F5_F1,
-            muted: 0x00_B2_9F_90,
-            pill_bg: 0x00_33_2A_24,
-            pill_hover: 0x00_45_39_31,
+            header_bg: 0x00_2E_1E_1A,
+            canvas_bg: 0x00_1B_12_0F,
+            border: 0x00_48_31_2B,
+            divider: 0x00_3A_27_22,
+            text: 0x00_FB_F6_F3,
+            muted: 0x00_B5_9C_90,
+            pill_bg: 0x00_3C_29_24,
+            pill_hover: 0x00_50_38_31,
             accent: acc,
             accent_text: 0x00_FF_FF_FF,
             success_bg: 0x00_59_8A_15,
@@ -99,14 +99,14 @@ fn prev_palette(dark: bool, accent: AccentColor) -> PrevPalette {
         }
     } else {
         PrevPalette {
-            header_bg: 0x00_FC_FA_F8,
-            canvas_bg: 0x00_F2_EE_EA,
-            border: 0x00_E5_DC_D4,
-            divider: 0x00_EF_EA_E6,
-            text: 0x00_2A_17_0F,
-            muted: 0x00_8B_74_64,
-            pill_bg: 0x00_F4_EE_E9,
-            pill_hover: 0x00_E5_DC_D4,
+            header_bg: 0x00_FD_FA_F8,
+            canvas_bg: 0x00_F6_F1_EE,
+            border: 0x00_EE_E2_DC,
+            divider: 0x00_F4_EC_E8,
+            text: 0x00_33_22_1C,
+            muted: 0x00_88_70_64,
+            pill_bg: 0x00_F7_EF_EB,
+            pill_hover: 0x00_EE_E2_DC,
             accent: acc,
             accent_text: 0x00_FF_FF_FF,
             success_bg: 0x00_59_8A_15,
@@ -580,7 +580,7 @@ unsafe fn perform_copy(hwnd: HWND, st: &mut PreviewState) {
         let ok = copy_image_to_clipboard(hwnd, &export);
         drop(export);
         if ok {
-            st.status_flash = Some("✓ تم النسخ");
+            st.status_flash = Some("تم النسخ");
             let _ = InvalidateRect(hwnd, None, false);
             let _ = SetTimer(hwnd, TIMER_PREVIEW_FLASH, 1100, None);
         }
@@ -598,7 +598,7 @@ unsafe fn perform_save(hwnd: HWND, st: &mut PreviewState) {
             drop(export);
             match res {
                 Ok(()) => {
-                    st.status_flash = Some("✓ تم الحفظ");
+                    st.status_flash = Some("تم الحفظ");
                     let _ = InvalidateRect(hwnd, None, false);
                     let _ = SetTimer(hwnd, TIMER_PREVIEW_FLASH, 1200, None);
                 }

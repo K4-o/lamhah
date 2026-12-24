@@ -50,7 +50,7 @@ const DIM_PIXEL: u32 = 0x28_02_04_08; // airy ~15% dark slate dim
 const CLEAR_PIXEL: u32 = 0x01_00_00_00; // invisible 0.4% alpha (keeps hit-testing solid)
 const CORNER_PIXEL: u32 = 0xFF_F8_FA_FC; // crisp light corner brackets
 
-const BADGE_W: i32 = 122;
+const BADGE_W: i32 = 128;
 const BADGE_H: i32 = 34;
 const GEAR_SIZE: i32 = 36;
 
@@ -126,7 +126,7 @@ impl ModeBadgeSprite {
         let accent_bgr = accent.colorref();
         unsafe {
             let slice = std::slice::from_raw_parts_mut(buf.pixels, (w * h) as usize);
-            slice.fill(0x00_16_1B_24);
+            slice.fill(0x00_14_17_24);
 
             // Subtle colored indicator dot on the right side (RTL aesthetic)
             let dot_b = CreateSolidBrush(COLORREF(accent_bgr));
@@ -252,9 +252,9 @@ impl GearButtonSprite {
         let (ar, ag, ab) = accent.rgb();
 
         let (bg_r, bg_g, bg_b, bg_a) = if hovered {
-            (38.0_f32, 48.0_f32, 64.0_f32, 0.95_f32)
+            (36.0_f32, 42.0_f32, 68.0_f32, 0.95_f32)
         } else {
-            (22.0_f32, 27.0_f32, 36.0_f32, 0.92_f32)
+            (20.0_f32, 23.0_f32, 36.0_f32, 0.92_f32)
         };
         let (fg_r, fg_g, fg_b) = if hovered {
             (255.0_f32, 255.0_f32, 255.0_f32)

@@ -98,17 +98,17 @@ fn palette_for(dark: bool, accent: AccentColor) -> Palette {
     let acc = accent.colorref();
     if dark {
         Palette {
-            bg: 0x00_20_19_16,          // #161920 airy charcoal
-            source_bg: 0x00_18_13_10,   // #101318 soft recessed input
-            header_bg: 0x00_26_1E_1A,   // #1A1E26
-            border: 0x00_42_36_2E,      // #2E3642 hairline border
-            divider: 0x00_34_2B_24,     // #242B34 subtle divider
-            text: 0x00_F9_F5_F1,        // #F1F5F9
-            source_text: 0x00_E1_D5_CB, // #CBD5E1
-            muted: 0x00_B2_9F_90,       // #909FB2
+            bg: 0x00_24_17_14,          // #141724 sleek midnight indigo
+            source_bg: 0x00_1C_12_0F,   // #0F121C recessed dark input
+            header_bg: 0x00_2E_1E_1A,   // #1A1E2E elevated header
+            border: 0x00_48_31_2B,      // #2B3148 subtle indigo hairline
+            divider: 0x00_3A_27_22,     // #22273A clean inner divider
+            text: 0x00_FB_F6_F3,        // #F3F6FB crisp light text
+            source_text: 0x00_E5_D6_CE, // #CED6E5 soft source text
+            muted: 0x00_B5_9C_90,       // #909CB5 calm muted slate
             error: 0x00_71_71_F8,       // #F87171
-            pill_bg: 0x00_33_2A_24,     // #242A33
-            pill_hover: 0x00_45_39_31,  // #313945
+            pill_bg: 0x00_3C_29_24,     // #24293C
+            pill_hover: 0x00_50_38_31,  // #313850
             accent: acc,
             accent_text: 0x00_FF_FF_FF, // #FFFFFF
             success_bg: 0x00_59_8A_15,  // #158A59
@@ -117,16 +117,16 @@ fn palette_for(dark: bool, accent: AccentColor) -> Palette {
     } else {
         Palette {
             bg: 0x00_FF_FF_FF,          // #FFFFFF
-            source_bg: 0x00_FA_F7_F4,   // #F4F7FA airy light input
-            header_bg: 0x00_FC_FA_F8,   // #F8FAFC
-            border: 0x00_E5_DC_D4,      // #D4DCE5
-            divider: 0x00_EF_EA_E6,     // #E6EAEF
-            text: 0x00_2A_17_0F,        // #0F172A
+            source_bg: 0x00_FB_F6_F4,   // #F4F6FB airy light input
+            header_bg: 0x00_FD_FA_F8,   // #F8FAFD soft header
+            border: 0x00_EE_E2_DC,      // #DCE2EE crisp hairline
+            divider: 0x00_F4_EC_E8,     // #E8ECF4 subtle divider
+            text: 0x00_33_22_1C,        // #1C2233 crisp dark ink
             source_text: 0x00_55_41_33, // #334155
-            muted: 0x00_8B_74_64,       // #64748B
+            muted: 0x00_88_70_64,       // #647088
             error: 0x00_26_26_DC,       // #DC2626
-            pill_bg: 0x00_F4_EE_E9,     // #E9EEF4
-            pill_hover: 0x00_E5_DC_D4,  // #D4DCE5
+            pill_bg: 0x00_F7_EF_EB,     // #EBEFF7
+            pill_hover: 0x00_EE_E2_DC,  // #DCE2EE
             accent: acc,
             accent_text: 0x00_FF_FF_FF, // #FFFFFF
             success_bg: 0x00_59_8A_15,  // #158A59
@@ -601,10 +601,10 @@ impl TranslationCard {
             st.lang_label = "جرّب الآن".to_string();
             st.engine_label = "الإعدادات".to_string();
             st.current_text = format!(
-                "لمحة جاهز للعمل الآن ✓\n\
-                 • الترجمة وقراءة QR: اضغط ({translate_hk})\n\
-                 • لقطة شاشة سريعة: اضغط ({screenshot_hk})\n\
-                 • تجد الأيقونة بجانب الساعة (أو داخل السهم ^) للإعدادات."
+                "لمحة جاهز للاستخدام\n\
+                 • الترجمة وقراءة QR:  {translate_hk}\n\
+                 • لقطة شاشة سريعة:  {screenshot_hk}\n\
+                 • للإعدادات اضغط أيقونة لمحة بجانب الساعة."
             );
 
             apply_dwm_style(self.hwnd, st.dark, accent);
@@ -744,7 +744,7 @@ impl TranslationCard {
             st.is_rtl = true;
             st.source_text = "...".to_string();
             st.source_is_rtl = false;
-            st.current_text = "جاري قراءة النص وترجمته...".to_string();
+            st.current_text = "جاري الترجمة...".to_string();
             st.lang_label = "جاري...".to_string();
 
             apply_dwm_style(self.hwnd, st.dark, accent);
@@ -1318,7 +1318,7 @@ unsafe fn paint_card(hwnd: HWND, st: &CardState) {
             right: st.width - pad,
             bottom: src_y - st.scale(2),
         };
-        let mut lbl1 = to_wide("النص الملتقط (قابل للتعديل)");
+        let mut lbl1 = to_wide("النص الملتقط • قابل للتعديل");
         let l1_len = lbl1.len().saturating_sub(1);
         let _ = DrawTextW(
             hdc,

@@ -615,21 +615,21 @@ unsafe extern "system" fn main_wnd_proc(
                     CMD_ABOUT => {
                         let langs = ocr::list_installed_ocr_languages();
                         let langs_txt = if langs.is_empty() {
-                            "غير متوفرة".to_string()
+                            "غير مثبّتة".to_string()
                         } else {
-                            langs.join(", ")
+                            langs.join(" ، ")
                         };
                         let hk = st.config.hotkey.display_string();
                         let shot_hk = st.config.screenshot_hotkey.display_string();
                         let ver = updater::CURRENT_VERSION;
                         let body = format!(
                             "لمحة — Lamhah v{ver}\n\
-                             أداة فائقة الخفة للترجمة الفورية، قراءة QR، ولقطات الشاشة.\n\n\
+                             أداة خفيفة للترجمة الفورية، قراءة QR، ولقطات الشاشة.\n\n\
                              • اختصار الترجمة و QR: {hk}\n\
                              • اختصار لقط الشاشة: {shot_hk}\n\
-                             • حزم OCR المثبّتة بجهازك: {langs_txt}\n\
-                             • الخصوصية: قراءة الشاشة تتم في الرام فقط ولا تُحفظ أي صورة إلا بطلبك.\n\
-                             • الترخيص: MIT License — Copyright © 2026 Lamhah"
+                             • لغات القراءة بجهازك: {langs_txt}\n\
+                             • الخصوصية: قراءة الشاشة تتم في الرام فقط دون حفظ أي صور.\n\
+                             • الترخيص: MIT — Copyright © 2026 Lamhah"
                         );
                         let msg_w = to_wide(&body);
                         let cap_w = to_wide(&format!("حول لمحة — Lamhah v{ver}"));
@@ -1515,8 +1515,8 @@ fn main() {
         if !silent_start {
             if let Some(t) = &tray {
                 t.show_balloon(
-                    "لمحة — جاهز للعمل",
-                    &format!("الترجمة و QR: ({hk_str})  •  لقط الشاشة: ({shot_hk_str})"),
+                    "لمحة جاهز للاستخدام",
+                    &format!("الترجمة و QR: {hk_str}  •  لقط الشاشة: {shot_hk_str}"),
                 );
             }
             card.show_welcome(&hk_str, &shot_hk_str, config.theme, config.accent);

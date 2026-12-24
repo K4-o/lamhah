@@ -171,11 +171,12 @@ pub fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
     }
 }
 
-/// Generates a crisp, airy 32x32 ARGB icon tinted with the user's chosen AccentColor.
+/// Generates the signature 32x32 supersampled deep-blue/violet ARGB logo (matching `assets/lamhah.ico`)
+/// with a subtle companion spark tinted by the user's chosen `AccentColor`.
 pub fn create_app_icon(accent: AccentColor) -> HICON {
     const SIZE: i32 = 32;
+    const SS: i32 = 3;
     let (ar, ag, ab) = accent.rgb();
-    let (hr, hg, hb) = accent.hover_rgb();
     unsafe {
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -204,68 +205,126 @@ pub fn create_app_icon(accent: AccentColor) -> HICON {
 
         if !bits.is_null() {
             let px = std::slice::from_raw_parts_mut(bits as *mut u8, (SIZE * SIZE * 4) as usize);
-            let radius = 8.5_f32;
-            let s = SIZE as f32;
+            let inv_size = 1.0_f32 / SIZE as f32;
+            let inv_ss2 = 1.0_f32 / (SS * SS) as f32;
+            let star_lim = 0.38_f32.powf(0.58);
+            let cap_angles: [f32; 4] = [-2.88, -1.56, 0.26, 1.58];
+            let cap_pts: [(f32, f32); 4] = cap_angles.map(|a| (0.57 * a.cos(), 0.57 * a.sin()));
 
             for y in 0..SIZE {
                 for x in 0..SIZE {
-                    let fx = x as f32 + 0.5;
-                    let fy = y as f32 + 0.5;
+                    let mut acc_r = 0.0_f32;
+                    let mut acc_g = 0.0_f32;
+                    let mut acc_b = 0.0_f32;
+                    let mut acc_a = 0.0_f32;
 
-                    // Soft modern squircle-like rounded badge
-                    let cx = fx - s * 0.5;
-                    let cy = fy - s * 0.5;
-                    let half = s * 0.5 - 1.5 - radius;
-                    let qx = cx.abs() - half;
-                    let qy = cy.abs() - half;
-                    let dist = (qx.max(0.0).hypot(qy.max(0.0))) + qx.max(qy).min(0.0) - radius;
+                    for sy in 0..SS {
+                        let ny = ((y as f32 + (sy as f32 + 0.5) / SS as f32) * inv_size) * 2.0 - 1.0;
+                        for sx in 0..SS {
+                            let nx = ((x as f32 + (sx as f32 + 0.5) / SS as f32) * inv_size) * 2.0 - 1.0;
+                            let ax = nx.abs();
+                            let ay = ny.abs();
 
-                    let alpha = (0.5 - dist).clamp(0.0, 1.0);
+                            // Squircle SDF
+                            let half = 0.90_f32;
+                            let rad = 0.36_f32;
+                            let qx = (ax - (half - rad)).max(0.0);
+                            let qy = (ay - (half - rad)).max(0.0);
+                            let sq_dist = qx.hypot(qy)
+                                + (ax - (half - rad)).max(ay - (half - rad)).min(0.0)
+                                - rad;
+                            if sq_dist > 0.0 {
+                                continue;
+                            }
+
+                            // Signature deep midnight-blue -> royal indigo -> electric violet gradient
+                            let u = (nx + 1.0) * 0.5;
+                            let v = (ny + 1.0) * 0.5;
+                            let diag = (u * 0.65 + (1.0 - v) * 0.55).clamp(0.0, 1.0);
+                            let (mut r, mut g, mut b) = if diag < 0.5 {
+                                let t = diag * 2.0;
+                                (18.0 + t * 36.0, 22.0 + t * 30.0, 68.0 + t * 114.0)
+                            } else {
+                                let t = (diag - 0.5) * 2.0;
+                                (54.0 + t * 80.0, 52.0 + t * 34.0, 182.0 + t * 64.0)
+                            };
+
+                            // Subtle radial glow
+                            let gx = nx - 0.16;
+                            let gy = ny + 0.16;
+                            let glow = (-(gx * gx + gy * gy) * 3.0).exp() * 0.34;
+                            r = (r + glow * 125.0).min(255.0);
+                            g = (g + glow * 130.0).min(255.0);
+                            b = (b + glow * 255.0).min(255.0);
+
+                            // Delicate inner glass rim
+                            if sq_dist > -0.055 {
+                                r = r * 0.76 + 218.0 * 0.24;
+                                g = g * 0.76 + 226.0 * 0.24;
+                                b = b * 0.76 + 255.0 * 0.24;
+                            }
+
+                            // Twin optical aperture arcs
+                            let rad_c = nx.hypot(ny);
+                            let ang = ny.atan2(nx);
+                            let ring_dist = (rad_c - 0.57).abs();
+                            let in_tl = (-2.88..=-1.56).contains(&ang);
+                            let in_br = (0.26..=1.58).contains(&ang);
+                            let arc_w = 0.072_f32;
+                            let mut cap_dist = 99.0_f32;
+                            for (cx2, cy2) in cap_pts {
+                                let d = (nx - cx2).hypot(ny - cy2);
+                                if d < cap_dist {
+                                    cap_dist = d;
+                                }
+                            }
+                            let in_arc = ((in_tl || in_br) && ring_dist <= arc_w) || cap_dist <= arc_w;
+
+                            // Centered 4-point luminous prism star
+                            let star_val = (ax + 1e-6).powf(0.58) + (ay + 1e-6).powf(0.58);
+                            let in_star = star_val <= star_lim;
+
+                            // Companion spark dot subtly harmonized with user accent
+                            let in_spark = (nx - 0.41).hypot(ny + 0.41) <= 0.095;
+
+                            if in_star {
+                                r = 252.0;
+                                g = 253.0;
+                                b = 255.0;
+                            } else if in_spark {
+                                r = (ar as f32 * 0.45 + 150.0).min(255.0);
+                                g = (ag as f32 * 0.45 + 165.0).min(255.0);
+                                b = (ab as f32 * 0.45 + 185.0).min(255.0);
+                            } else if in_arc {
+                                r = 232.0;
+                                g = 236.0;
+                                b = 255.0;
+                            }
+
+                            acc_r += r;
+                            acc_g += g;
+                            acc_b += b;
+                            acc_a += 1.0;
+                        }
+                    }
+
                     let idx = ((y * SIZE + x) * 4) as usize;
-
-                    if alpha <= 0.001 {
+                    let alpha = (acc_a * inv_ss2).clamp(0.0, 1.0);
+                    if alpha <= 0.002 {
                         px[idx] = 0;
                         px[idx + 1] = 0;
                         px[idx + 2] = 0;
                         px[idx + 3] = 0;
-                        continue;
+                    } else {
+                        let inv_cnt = 1.0 / acc_a;
+                        let r = acc_r * inv_cnt;
+                        let g = acc_g * inv_cnt;
+                        let b = acc_b * inv_cnt;
+                        px[idx] = (b * alpha).round().clamp(0.0, 255.0) as u8;
+                        px[idx + 1] = (g * alpha).round().clamp(0.0, 255.0) as u8;
+                        px[idx + 2] = (r * alpha).round().clamp(0.0, 255.0) as u8;
+                        px[idx + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
                     }
-
-                    // Airy subtle diagonal gradient from rich accent to soft highlight
-                    let t = ((fx + fy) / (2.0 * s)).clamp(0.0, 1.0);
-                    let r1 = (ar as f32 * 0.85).max(0.0);
-                    let g1 = (ag as f32 * 0.85).max(0.0);
-                    let b1 = (ab as f32 * 0.85).max(0.0);
-                    let r2 = (hr as f32 * 1.08).min(255.0);
-                    let g2 = (hg as f32 * 1.08).min(255.0);
-                    let b2 = (hb as f32 * 1.08).min(255.0);
-
-                    let mut r = r1 + t * (r2 - r1);
-                    let mut g = g1 + t * (g2 - g1);
-                    let mut b = b1 + t * (b2 - b1);
-
-                    // Minimalist thin 1.5px viewfinder corners + airy 4-point sparkle in center
-                    let ax = cx.abs();
-                    let ay = cy.abs();
-                    let in_corner = ((ax >= 7.0 && ax <= 9.0 && ay >= 4.0 && ay <= 9.0)
-                        || (ay >= 7.0 && ay <= 9.0 && ax >= 4.0 && ax <= 9.0))
-                        && (ax >= 4.0 && ay >= 4.0);
-
-                    // Featherlight 4-point star/sparkle ("لمحة" = glimpse/flash!)
-                    let star = (ax * ay).sqrt() + (ax + ay) * 0.28;
-                    let in_sparkle = star <= 3.3 && ax <= 5.2 && ay <= 5.2;
-
-                    if in_corner || in_sparkle {
-                        r = 255.0;
-                        g = 255.0;
-                        b = 255.0;
-                    }
-
-                    let a_byte = (alpha * 255.0).round() as u8;
-                    px[idx] = (b * alpha).round() as u8;
-                    px[idx + 1] = (g * alpha).round() as u8;
-                    px[idx + 2] = (r * alpha).round() as u8;
-                    px[idx + 3] = a_byte;
                 }
             }
         }

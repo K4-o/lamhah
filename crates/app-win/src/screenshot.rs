@@ -90,12 +90,12 @@ fn bar_palette(dark: bool, accent: AccentColor) -> BarPalette {
     let acc_hov = accent.hover_colorref();
     if dark {
         BarPalette {
-            bg: 0x00_20_19_16,
-            border: 0x00_42_36_2E,
-            text: 0x00_F9_F5_F1,
-            muted: 0x00_B8_A3_94,
-            pill_bg: 0x00_33_2A_24,
-            pill_hover: 0x00_45_39_31,
+            bg: 0x00_24_17_14,
+            border: 0x00_48_31_2B,
+            text: 0x00_FB_F6_F3,
+            muted: 0x00_B5_9C_90,
+            pill_bg: 0x00_3C_29_24,
+            pill_hover: 0x00_50_38_31,
             accent: acc,
             accent_hover: acc_hov,
             accent_text: 0x00_FF_FF_FF,
@@ -105,11 +105,11 @@ fn bar_palette(dark: bool, accent: AccentColor) -> BarPalette {
     } else {
         BarPalette {
             bg: 0x00_FF_FF_FF,
-            border: 0x00_E5_DC_D4,
-            text: 0x00_2A_17_0F,
-            muted: 0x00_8B_74_64,
-            pill_bg: 0x00_F4_EE_E9,
-            pill_hover: 0x00_E5_DC_D4,
+            border: 0x00_EE_E2_DC,
+            text: 0x00_33_22_1C,
+            muted: 0x00_88_70_64,
+            pill_bg: 0x00_F7_EF_EB,
+            pill_hover: 0x00_EE_E2_DC,
             accent: acc,
             accent_hover: acc_hov,
             accent_text: 0x00_FF_FF_FF,
@@ -670,7 +670,7 @@ unsafe extern "system" fn shot_bar_wnd_proc(
                             let ok = copy_image_to_clipboard(hwnd, &img);
                             drop(img); // Immediately zero & free from RAM
                             if ok {
-                                st.status_flash = Some("✓ تم نسخ اللقطة");
+                                st.status_flash = Some("تم نسخ اللقطة");
                                 let _ = InvalidateRect(hwnd, None, false);
                                 let _ = SetTimer(hwnd, TIMER_AUTO_CLOSE, 650, None);
                             } else {
@@ -690,7 +690,7 @@ unsafe extern "system" fn shot_bar_wnd_proc(
                                     drop(img);
                                     match res {
                                         Ok(()) => {
-                                            st.status_flash = Some("✓ تم حفظ اللقطة");
+                                            st.status_flash = Some("تم حفظ اللقطة");
                                             let _ = InvalidateRect(hwnd, None, false);
                                             let _ = SetTimer(hwnd, TIMER_AUTO_CLOSE, 750, None);
                                         }
