@@ -12,6 +12,7 @@ use windows::Win32::Networking::WinHttp::{
 };
 
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 struct WinHttpHandle(*mut c_void);
 
@@ -31,58 +32,14 @@ impl WinHttpClient {
     pub fn new() -> Self {
         Self
     }
-}
 
-struct ParsedUrl {
-    is_https: bool,
-    host: String,
-    port: u16,
-    path_and_query: String,
-}
-
-fn parse_url(url: &str) -> Result<ParsedUrl, String> {
-    let (is_https, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return Err("رابط غير مدعوم".to_string());
-    };
-
-    let (authority, path_and_query) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], rest[idx..].to_string()),
-        None => (rest, "/".to_string()),
-    };
-
-    let default_port = if is_https { 443 } else { 80 };
-    let (host, port) = if let Some(colon) = authority.rfind(':') {
-        let host_part = &authority[..colon];
-        let port_str = &authority[colon + 1..];
-        if let Ok(p) = port_str.parse::<u16>() {
-            (host_part.to_string(), p)
-        } else {
-            (authority.to_string(), default_port)
-        }
-    } else {
-        (authority.to_string(), default_port)
-    };
-
-    if host.is_empty() {
-        return Err("عنوان الخادم فارغ".to_string());
-    }
-
-    Ok(ParsedUrl {
-        is_https,
-        host,
-        port,
-        path_and_query,
-    })
-}
-
-impl HttpClient for WinHttpClient {
-    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, String> {
+    pub fn send_with_limit(
+        &self,
+        req: &HttpRequest,
+        max_bytes: usize,
+    ) -> Result<HttpResponse, String> {
         let parsed = parse_url(&req.url)?;
-        let ua = to_wide("Lamhah/0.1");
+        let ua = to_wide(concat!("Lamhah/", env!("CARGO_PKG_VERSION")));
         let host_w = to_wide(&parsed.host);
         let method_w = to_wide(&req.method);
         let path_w = to_wide(&parsed.path_and_query);
@@ -100,7 +57,7 @@ impl HttpClient for WinHttpClient {
             }
             let session = WinHttpHandle(session_raw);
 
-            let timeout = req.timeout_ms.clamp(2000, 30000) as i32;
+            let timeout = req.timeout_ms.clamp(2000, 60000) as i32;
             let _ = WinHttpSetTimeouts(session.0, timeout, timeout, timeout, timeout);
 
             let connect_raw = WinHttpConnect(session.0, PCWSTR(host_w.as_ptr()), parsed.port, 0);
@@ -172,7 +129,7 @@ impl HttpClient for WinHttpClient {
                 if avail == 0 {
                     break;
                 }
-                if body.len() + avail as usize > MAX_RESPONSE_BYTES {
+                if body.len() + avail as usize > max_bytes {
                     return Err("حجم الاستجابة كبير جداً".to_string());
                 }
                 let start = body.len();
@@ -196,5 +153,72 @@ impl HttpClient for WinHttpClient {
                 body,
             })
         }
+    }
+
+    pub fn download_file_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let req = HttpRequest {
+            method: "GET".to_string(),
+            url: url.to_string(),
+            headers: vec![("Accept".to_string(), "application/octet-stream".to_string())],
+            body: None,
+            timeout_ms: 45_000,
+        };
+        let resp = self.send_with_limit(&req, MAX_DOWNLOAD_BYTES)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(format!("فشل تحميل ملف التحديث (HTTP {})", resp.status));
+        }
+        Ok(resp.body)
+    }
+}
+
+struct ParsedUrl {
+    is_https: bool,
+    host: String,
+    port: u16,
+    path_and_query: String,
+}
+
+fn parse_url(url: &str) -> Result<ParsedUrl, String> {
+    let (is_https, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err("رابط غير مدعوم".to_string());
+    };
+
+    let (authority, path_and_query) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], rest[idx..].to_string()),
+        None => (rest, "/".to_string()),
+    };
+
+    let default_port = if is_https { 443 } else { 80 };
+    let (host, port) = if let Some(colon) = authority.rfind(':') {
+        let host_part = &authority[..colon];
+        let port_str = &authority[colon + 1..];
+        if let Ok(p) = port_str.parse::<u16>() {
+            (host_part.to_string(), p)
+        } else {
+            (authority.to_string(), default_port)
+        }
+    } else {
+        (authority.to_string(), default_port)
+    };
+
+    if host.is_empty() {
+        return Err("عنوان الخادم فارغ".to_string());
+    }
+
+    Ok(ParsedUrl {
+        is_https,
+        host,
+        port,
+        path_and_query,
+    })
+}
+
+impl HttpClient for WinHttpClient {
+    fn send(&self, req: &HttpRequest) -> Result<HttpResponse, String> {
+        self.send_with_limit(req, MAX_RESPONSE_BYTES)
     }
 }

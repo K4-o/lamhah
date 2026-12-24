@@ -1,9 +1,17 @@
-; Inno Setup 6 Script for Lamhah (لمحة) v1.0.0
-; Builds a clean, UAC-free per-user Windows installer with Start Menu, Desktop shortcut, and Uninstaller.
+; Inno Setup 6 Script for Lamhah (لمحة)
+; Builds a clean, UAC-free per-user Windows installer with Start Menu, Desktop shortcut, Uninstaller,
+; and seamless silent auto-update support.
+
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
+
+#ifndef SourceExe
+  #define SourceExe "..\lamhah.exe"
+#endif
 
 #define MyAppName "Lamhah"
 #define MyAppDisplayName "Lamhah (لمحة)"
-#define MyAppVersion "1.0.0"
 #define MyAppPublisher "Lamhah"
 #define MyAppExeName "lamhah.exe"
 
@@ -26,6 +34,8 @@ WizardStyle=modern
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=force
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -35,7 +45,7 @@ Name: "desktopicon"; Description: "Create a Desktop shortcut"; GroupDescription:
 Name: "startup"; Description: "Launch Lamhah automatically when Windows starts"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
-Source: "..\lamhah.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -48,4 +58,4 @@ Name: "{autodesktop}\{#MyAppDisplayName}"; Filename: "{app}\{#MyAppExeName}"; Ta
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Lamhah"; ValueData: """{app}\{#MyAppExeName}"" --silent"; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppDisplayName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppDisplayName}"; Flags: nowait postinstall

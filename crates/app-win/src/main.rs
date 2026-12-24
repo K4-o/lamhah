@@ -15,6 +15,7 @@ mod screenshot;
 mod secret;
 mod settings_ui;
 mod tray;
+mod updater;
 mod util;
 mod winhttp;
 
@@ -38,8 +39,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tray::{
-    TrayIcon, CMD_ABOUT, CMD_AUTOSTART, CMD_CAPTURE, CMD_EXIT, CMD_SCREENSHOT, CMD_SETTINGS,
-    WM_TRAY_ICON,
+    TrayIcon, CMD_ABOUT, CMD_AUTOSTART, CMD_CAPTURE, CMD_CHECK_UPDATE, CMD_EXIT, CMD_SCREENSHOT,
+    CMD_SETTINGS, WM_TRAY_ICON,
 };
 use util::{create_app_icon, get_config_path, to_wide};
 use windows::core::PCWSTR;
@@ -61,14 +62,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW,
     GetMessageW, GetWindowLongPtrW, IsDialogMessageW, IsWindow, MessageBoxW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage,
-    GWLP_USERDATA, HICON, HMENU, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MSG, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_RBUTTONUP, WNDCLASSW,
+    GWLP_USERDATA, HICON, HMENU, IDYES, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MSG,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
 use winhttp::WinHttpClient;
 
 const WM_TRANSLATION_READY: u32 = WM_APP + 60;
 const WM_SHOW_WELCOME: u32 = WM_APP + 61;
+const WM_UPDATE_CHECK_RESULT: u32 = WM_APP + 62;
+const WM_UPDATE_INSTALL_DONE: u32 = WM_APP + 63;
+
+struct UpdateCheckPayload {
+    manual: bool,
+    outcome: Result<Option<updater::ReleaseInfo>, String>,
+}
+
+struct UpdateInstallPayload {
+    outcome: Result<(), String>,
+}
 
 enum WorkerKind {
     Translation {
@@ -575,6 +587,9 @@ unsafe extern "system" fn main_wnd_proc(
                         let _ = autostart::set_enabled(st.config.auto_start);
                         let _ = st.config.save_to_path(&st.config_path);
                     }
+                    CMD_CHECK_UPDATE => {
+                        spawn_update_check(hwnd, true);
+                    }
                     CMD_ABOUT => {
                         let langs = ocr::list_installed_ocr_languages();
                         let langs_txt = if langs.is_empty() {
@@ -583,8 +598,9 @@ unsafe extern "system" fn main_wnd_proc(
                             langs.join(", ")
                         };
                         let hk = st.config.hotkey.display_string();
+                        let ver = updater::CURRENT_VERSION;
                         let body = format!(
-                            "لمحة — Lamhah v1.0.0\n\
+                            "لمحة — Lamhah v{ver}\n\
                              أداة فائقة الخفة للترجمة الفورية، قراءة QR، ولقطات الشاشة.\n\n\
                              • الاختصار الحالي: {hk}\n\
                              • حزم OCR المثبّتة بجهازك: {langs_txt}\n\
@@ -592,7 +608,7 @@ unsafe extern "system" fn main_wnd_proc(
                              • الترخيص: MIT License — Copyright © 2026 Lamhah"
                         );
                         let msg_w = to_wide(&body);
-                        let cap_w = to_wide("حول لمحة — Lamhah v1.0.0");
+                        let cap_w = to_wide(&format!("حول لمحة — Lamhah v{ver}"));
                         MessageBoxW(
                             HWND::default(),
                             PCWSTR(msg_w.as_ptr()),
@@ -712,6 +728,102 @@ unsafe extern "system" fn main_wnd_proc(
             if !ptr.is_null() && lparam.0 != 0 {
                 let new_cfg = *Box::from_raw(lparam.0 as *mut AppConfig);
                 (*ptr).apply_new_config(new_cfg);
+            }
+            return LRESULT(0);
+        }
+        WM_UPDATE_CHECK_RESULT => {
+            if !ptr.is_null() && lparam.0 != 0 {
+                let payload = *Box::from_raw(lparam.0 as *mut UpdateCheckPayload);
+                let st = &*ptr;
+                match payload.outcome {
+                    Ok(Some(info)) => {
+                        let body = format!(
+                            "يتوفر تحديث جديد لتطبيق لمحة (v{})!\n\
+                             إصدارك الحالي: v{}\n\n\
+                             هل تريد تحميل التحديث وتثبيته الآن؟\n\
+                             (سيتم حفظ جميع إعداداتك وإعادة تشغيل لمحة تلقائياً)",
+                            info.version,
+                            updater::CURRENT_VERSION
+                        );
+                        let msg_w = to_wide(&body);
+                        let cap_w = to_wide("تحديث جديد — لمحة");
+                        let answer = MessageBoxW(
+                            HWND::default(),
+                            PCWSTR(msg_w.as_ptr()),
+                            PCWSTR(cap_w.as_ptr()),
+                            MB_YESNO | MB_ICONINFORMATION,
+                        );
+                        if answer == IDYES {
+                            if let Some(t) = &st.tray {
+                                t.show_balloon(
+                                    "جاري تحديث لمحة...",
+                                    &format!("يتم الآن تحميل الإصدار v{} والتحقق من سلامته.", info.version),
+                                );
+                            }
+                            let hwnd_raw = hwnd.0 as isize;
+                            std::thread::spawn(move || {
+                                let outcome = updater::download_and_launch_installer(&info);
+                                let res = UpdateInstallPayload { outcome };
+                                let _ = PostMessageW(
+                                    HWND(hwnd_raw as _),
+                                    WM_UPDATE_INSTALL_DONE,
+                                    WPARAM(0),
+                                    LPARAM(Box::into_raw(Box::new(res)) as isize),
+                                );
+                            });
+                        }
+                    }
+                    Ok(None) => {
+                        if payload.manual {
+                            let body = format!(
+                                "أنت تستخدم أحدث إصدار من لمحة (v{}).",
+                                updater::CURRENT_VERSION
+                            );
+                            let msg_w = to_wide(&body);
+                            let cap_w = to_wide("التحقق من التحديثات — لمحة");
+                            MessageBoxW(
+                                HWND::default(),
+                                PCWSTR(msg_w.as_ptr()),
+                                PCWSTR(cap_w.as_ptr()),
+                                MB_OK | MB_ICONINFORMATION,
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        if payload.manual {
+                            let msg_w = to_wide(&err);
+                            let cap_w = to_wide("تعذر التحقق من التحديثات — لمحة");
+                            MessageBoxW(
+                                HWND::default(),
+                                PCWSTR(msg_w.as_ptr()),
+                                PCWSTR(cap_w.as_ptr()),
+                                MB_OK | MB_ICONWARNING,
+                            );
+                        }
+                    }
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_UPDATE_INSTALL_DONE => {
+            if lparam.0 != 0 {
+                let payload = *Box::from_raw(lparam.0 as *mut UpdateInstallPayload);
+                match payload.outcome {
+                    Ok(()) => {
+                        // Installer launched cleanly; exit so Inno Setup replaces lamhah.exe smoothly
+                        PostQuitMessage(0);
+                    }
+                    Err(err) => {
+                        let msg_w = to_wide(&err);
+                        let cap_w = to_wide("تعذر إتمام التحديث — لمحة");
+                        MessageBoxW(
+                            HWND::default(),
+                            PCWSTR(msg_w.as_ptr()),
+                            PCWSTR(cap_w.as_ptr()),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                }
             }
             return LRESULT(0);
         }
@@ -917,6 +1029,38 @@ fn run_self_test() -> i32 {
         );
     }
 
+    // 7. Test Updater semver comparison, trusted GitHub URL policy, SHA-256 (FIPS 180-4), and SHA256SUMS lookup
+    {
+        assert!(updater::is_newer_version("v1.0.1", "1.0.0"));
+        assert!(updater::is_newer_version("v1.1.0", "1.0.9"));
+        assert!(updater::is_newer_version("2.0.0", "1.9.9"));
+        assert!(!updater::is_newer_version("v1.0.0", "1.0.0"));
+        assert!(!updater::is_newer_version("v0.9.9", "1.0.0"));
+
+        assert!(updater::is_trusted_github_https_url(
+            "https://github.com/user/lamhah/releases/download/v1.0.1/Lamhah-v1.0.1-win64-setup.exe"
+        ));
+        assert!(!updater::is_trusted_github_https_url("http://github.com/user/lamhah"));
+        assert!(!updater::is_trusted_github_https_url("https://evil.example.com/setup.exe"));
+
+        // Standard NIST SHA-256 vectors: "" and "abc"
+        assert_eq!(
+            updater::sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            updater::sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let sample_sums =
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  Lamhah-v1.0.1-win64-setup.exe\r\n";
+        assert_eq!(
+            updater::find_expected_sha256(sample_sums, "Lamhah-v1.0.1-win64-setup.exe").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        println!("[PASS] Updater semver, trusted GitHub URL filter, and FIPS 180-4 SHA-256 verification");
+    }
+
     println!("=== ALL SELF-TESTS PASSED ===");
     0
 }
@@ -1069,6 +1213,34 @@ fn render_test_text_bitmap(text: &str, rtl: bool) -> capture::BgraImage {
     }
 }
 
+fn spawn_update_check(hwnd: HWND, manual: bool) {
+    let hwnd_raw = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let outcome = match updater::github_repo() {
+            Some(repo) => updater::check_latest_release(repo),
+            None => {
+                if manual {
+                    Err(
+                        "التحديث التلقائي يُفعَّل تلقائياً في النسخ المبنية عبر GitHub Releases."
+                            .to_string(),
+                    )
+                } else {
+                    Ok(None)
+                }
+            }
+        };
+        let payload = UpdateCheckPayload { manual, outcome };
+        unsafe {
+            let _ = PostMessageW(
+                HWND(hwnd_raw as _),
+                WM_UPDATE_CHECK_RESULT,
+                WPARAM(0),
+                LPARAM(Box::into_raw(Box::new(payload)) as isize),
+            );
+        }
+    });
+}
+
 fn install_crash_logger() {
     std::panic::set_hook(Box::new(|info| {
         let log_path = get_config_path()
@@ -1078,7 +1250,7 @@ fn install_crash_logger() {
         if let Some(parent) = log_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let msg = format!("[Lamhah v1.0.0] panic: {info}\n");
+        let msg = format!("[Lamhah v{}] panic: {info}\n", updater::CURRENT_VERSION);
         let _ = std::fs::write(&log_path, msg);
     }));
 }
@@ -1286,6 +1458,15 @@ fn main() {
 
         let state_ptr = Box::into_raw(state);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
+
+        // Silent background update check (starts 12s after launch so startup stays instant & 0ms overhead)
+        if updater::github_repo().is_some() {
+            let hwnd_raw = hwnd.0 as isize;
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(12));
+                spawn_update_check(HWND(hwnd_raw as _), false);
+            });
+        }
 
         // Main zero-CPU blocking message loop
         let mut msg = MSG::default();
