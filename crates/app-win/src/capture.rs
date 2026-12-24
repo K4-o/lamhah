@@ -107,6 +107,10 @@ pub fn preprocess_for_ocr(mut img: BgraImage) -> BgraImage {
         invert_rgb_in_place(&mut img);
     }
 
+    // Remove half-sliced stray text lines accidentally cut by the top/bottom drag edge
+    // (only when at least one complete intact line exists inside the selection).
+    trim_sliced_edge_lines(&mut img);
+
     let scale = if img.height <= 38 && img.width * 3 <= 3200 && img.height * 3 <= 2200 {
         3
     } else if (img.height < 140 || img.width < 320)
@@ -133,6 +137,147 @@ fn invert_rgb_in_place(img: &mut BgraImage) {
         px[1] = 255 - px[1];
         px[2] = 255 - px[2];
         px[3] = 255;
+    }
+}
+
+/// Erases partially-sliced stray lines of text accidentally cut by the top (`y = 0`) or
+/// bottom (`y = h - 1`) border of a multi-line selection, preventing Windows OCR from
+/// hallucinating garbage tokens like `"nuvv yuu O"` above/below the real paragraph.
+/// Strictly preserves single-line selections, full-height edge lines, and busy photos/videos.
+fn trim_sliced_edge_lines(img: &mut BgraImage) {
+    let w = img.width as usize;
+    let h = img.height as usize;
+    if w < 24 || h < 24 {
+        return;
+    }
+
+    // Sample interior background distribution (fast stride) to confirm clean light background
+    let n = w * h;
+    let step = (n / 1200).max(1);
+    let mut lumas = Vec::with_capacity(1200);
+    let mut bs = Vec::with_capacity(1200);
+    let mut gs = Vec::with_capacity(1200);
+    let mut rs = Vec::with_capacity(1200);
+    for i in (0..n).step_by(step) {
+        let p = i * 4;
+        let b = img.pixels[p];
+        let g = img.pixels[p + 1];
+        let r = img.pixels[p + 2];
+        let lum = ((r as u32 * 77 + g as u32 * 150 + b as u32 * 29) >> 8) as u8;
+        lumas.push(lum);
+        bs.push(b);
+        gs.push(g);
+        rs.push(r);
+    }
+    if lumas.len() < 32 {
+        return;
+    }
+    lumas.sort_unstable();
+    let q75 = lumas[(lumas.len() * 75) / 100];
+    let q50 = lumas[lumas.len() / 2];
+    // Require a clean light background (paper/webpage/inverted dark UI); skip busy photos & dark videos
+    if q75 < 175 || q75.saturating_sub(q50) > 25 {
+        return;
+    }
+
+    bs.sort_unstable();
+    gs.sort_unstable();
+    rs.sort_unstable();
+    let bg_b = bs[(bs.len() * 75) / 100];
+    let bg_g = gs[(gs.len() * 75) / 100];
+    let bg_r = rs[(rs.len() * 75) / 100];
+    let bg_px = [bg_b, bg_g, bg_r, 255u8];
+
+    // Count dark ink pixels per row (threshold 38 below paper ignores faint JPEG noise & notebook rules)
+    let ink_thresh = q75.saturating_sub(38);
+    let mut row_ink = vec![0usize; h];
+    for y in 0..h {
+        let row = y * w;
+        let mut cnt = 0usize;
+        for x in 0..w {
+            let p = (row + x) * 4;
+            let lum = ((img.pixels[p + 2] as u32 * 77
+                + img.pixels[p + 1] as u32 * 150
+                + img.pixels[p] as u32 * 29)
+                >> 8) as u8;
+            if lum < ink_thresh {
+                cnt += 1;
+            }
+        }
+        row_ink[y] = cnt;
+    }
+
+    // Group contiguous ink rows into vertical text-line bands
+    let mut bands: Vec<(usize, usize)> = Vec::new();
+    let mut in_band = false;
+    let mut start = 0usize;
+    for y in 0..h {
+        let has_ink = row_ink[y] >= 2;
+        if has_ink && !in_band {
+            start = y;
+            in_band = true;
+        } else if !has_ink && in_band {
+            bands.push((start, y - 1));
+            in_band = false;
+        }
+    }
+    if in_band {
+        bands.push((start, h - 1));
+    }
+
+    // Never touch single-line selections!
+    if bands.len() < 2 {
+        return;
+    }
+
+    // Measure intact interior bands (not touching top y=0 or bottom y=h-1) as height reference
+    let mut intact_heights: Vec<usize> = bands
+        .iter()
+        .filter(|&&(y0, y1)| y0 > 0 && y1 < h - 1)
+        .map(|&(y0, y1)| y1 - y0 + 1)
+        .filter(|&bh| bh >= 5)
+        .collect();
+    if intact_heights.is_empty() {
+        return;
+    }
+    intact_heights.sort_unstable();
+    let ref_h = intact_heights[intact_heights.len() / 2];
+
+    let is_sliced_edge_band = |y0: usize, y1: usize, edge_y: usize| -> bool {
+        let bh = y1 - y0 + 1;
+        let edge_ink = row_ink[edge_y];
+        let peak_ink = row_ink[y0..=y1].iter().copied().max().unwrap_or(1).max(1);
+        // Either physically shorter than an intact line, OR sliced straight across dense letter stems
+        let clearly_shorter = bh * 100 <= ref_h * 82;
+        let cut_across_stems =
+            bh * 100 <= ref_h * 92 && edge_ink >= 6 && edge_ink * 100 >= peak_ink * 45;
+        clearly_shorter || cut_across_stems
+    };
+
+    // Trim sliced top edge band (y0 == 0)
+    if let Some(&(y0, y1)) = bands.first() {
+        if y0 == 0 && y1 < h - 1 && is_sliced_edge_band(y0, y1, 0) {
+            for y in 0..=y1 {
+                let row_start = y * w * 4;
+                for x in 0..w {
+                    let p = row_start + x * 4;
+                    img.pixels[p..p + 4].copy_from_slice(&bg_px);
+                }
+            }
+        }
+    }
+
+    // Trim sliced bottom edge band (y1 == h - 1)
+    if let Some(&(y0, y1)) = bands.last() {
+        if y1 == h - 1 && y0 > 0 && is_sliced_edge_band(y0, y1, h - 1) {
+            for y in y0..h {
+                let row_start = y * w * 4;
+                for x in 0..w {
+                    let p = row_start + x * 4;
+                    img.pixels[p..p + 4].copy_from_slice(&bg_px);
+                }
+            }
+        }
     }
 }
 
