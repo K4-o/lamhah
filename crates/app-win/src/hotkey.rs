@@ -9,7 +9,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WH_MOUSE_LL, WM_APP, WM_XBUTTONDOWN,
 };
 
-pub const HOTKEY_ID: i32 = 1;
+pub const HOTKEY_TRANSLATE_ID: i32 = 1;
+pub const HOTKEY_SCREENSHOT_ID: i32 = 2;
 pub const WM_TRIGGER_CAPTURE: u32 = WM_APP + 20;
 
 static TARGET_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -17,7 +18,8 @@ static MOUSE_MODE: AtomicU8 = AtomicU8::new(0); // 0=None, 1=XButton1, 2=XButton
 
 pub struct HotkeyManager {
     hwnd: HWND,
-    registered: bool,
+    translate_registered: bool,
+    screenshot_registered: bool,
     mouse_hook: HHOOK,
 }
 
@@ -25,23 +27,24 @@ impl HotkeyManager {
     pub fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
-            registered: false,
+            translate_registered: false,
+            screenshot_registered: false,
             mouse_hook: HHOOK::default(),
         }
     }
 
-    pub fn apply(&mut self, cfg: &HotkeyConfig) -> Result<(), String> {
-        self.unregister();
+    pub fn apply_translate(&mut self, cfg: &HotkeyConfig) -> Result<(), String> {
+        self.unregister_translate();
 
         let mods = HOT_KEY_MODIFIERS(cfg.modifiers | MOD_NOREPEAT.0);
-        let ok = unsafe { RegisterHotKey(self.hwnd, HOTKEY_ID, mods, cfg.vk).is_ok() };
+        let ok = unsafe { RegisterHotKey(self.hwnd, HOTKEY_TRANSLATE_ID, mods, cfg.vk).is_ok() };
         if !ok {
             return Err(format!(
-                "تعذر تسجيل الاختصار ({}) — قد يكون مستخدماً من برنامج آخر",
+                "تعذر تسجيل اختصار الترجمة ({}) — قد يكون مستخدماً من برنامج آخر",
                 cfg.display_string()
             ));
         }
-        self.registered = true;
+        self.translate_registered = true;
 
         // Only install low-level mouse hook if user explicitly enabled a side mouse button
         let mode_val = match cfg.mouse_side {
@@ -62,12 +65,51 @@ impl HotkeyManager {
         Ok(())
     }
 
-    pub fn unregister(&mut self) {
-        if self.registered {
+    pub fn apply_screenshot(&mut self, cfg: &HotkeyConfig) -> Result<(), String> {
+        self.unregister_screenshot();
+
+        let mods = HOT_KEY_MODIFIERS(cfg.modifiers | MOD_NOREPEAT.0);
+        let ok = unsafe { RegisterHotKey(self.hwnd, HOTKEY_SCREENSHOT_ID, mods, cfg.vk).is_ok() };
+        if !ok {
+            return Err(format!(
+                "تعذر تسجيل اختصار لقط الشاشة ({}) — قد يكون مستخدماً من برنامج آخر",
+                cfg.display_string()
+            ));
+        }
+        self.screenshot_registered = true;
+        Ok(())
+    }
+
+    pub fn apply_both(
+        &mut self,
+        translate: &HotkeyConfig,
+        screenshot: &HotkeyConfig,
+    ) -> Result<(), String> {
+        if translate.same_key_combo(screenshot) {
+            return Err(
+                "لا يمكن استخدام نفس الاختصار للترجمة ولقط الشاشة معاً".to_string(),
+            );
+        }
+        let mut errs = Vec::new();
+        if let Err(e) = self.apply_translate(translate) {
+            errs.push(e);
+        }
+        if let Err(e) = self.apply_screenshot(screenshot) {
+            errs.push(e);
+        }
+        if errs.is_empty() {
+            Ok(())
+        } else {
+            Err(errs.join("\n"))
+        }
+    }
+
+    pub fn unregister_translate(&mut self) {
+        if self.translate_registered {
             unsafe {
-                let _ = UnregisterHotKey(self.hwnd, HOTKEY_ID);
+                let _ = UnregisterHotKey(self.hwnd, HOTKEY_TRANSLATE_ID);
             }
-            self.registered = false;
+            self.translate_registered = false;
         }
         if !self.mouse_hook.0.is_null() {
             unsafe {
@@ -76,6 +118,20 @@ impl HotkeyManager {
             self.mouse_hook = HHOOK::default();
         }
         MOUSE_MODE.store(0, Ordering::SeqCst);
+    }
+
+    pub fn unregister_screenshot(&mut self) {
+        if self.screenshot_registered {
+            unsafe {
+                let _ = UnregisterHotKey(self.hwnd, HOTKEY_SCREENSHOT_ID);
+            }
+            self.screenshot_registered = false;
+        }
+    }
+
+    pub fn unregister(&mut self) {
+        self.unregister_translate();
+        self.unregister_screenshot();
     }
 }
 

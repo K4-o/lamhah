@@ -50,8 +50,8 @@ const DIM_PIXEL: u32 = 0x28_02_04_08; // airy ~15% dark slate dim
 const CLEAR_PIXEL: u32 = 0x01_00_00_00; // invisible 0.4% alpha (keeps hit-testing solid)
 const CORNER_PIXEL: u32 = 0xFF_F8_FA_FC; // crisp light corner brackets
 
-const BAR_W: i32 = 204;
-const BAR_H: i32 = 36;
+const BADGE_W: i32 = 122;
+const BADGE_H: i32 = 34;
 const GEAR_SIZE: i32 = 36;
 
 struct OverlayBuffer {
@@ -110,52 +110,45 @@ impl Drop for OverlayBuffer {
     }
 }
 
-struct ModeBarSprite {
+struct ModeBadgeSprite {
     pixels: Vec<u32>,
     width: i32,
     height: i32,
 }
 
-fn tab_rect_local(idx: usize) -> RECT {
-    // RTL visual order: rightmost = ترجمة (0), leftmost = لقطة (1)
-    let pad = 6;
-    let gap = 6;
-    let tab_w = (BAR_W - pad * 2 - gap) / 2;
-    let visual_col = 1 - idx as i32;
-    let left = pad + visual_col * (tab_w + gap);
-    RECT {
-        left,
-        top: 5,
-        right: left + tab_w,
-        bottom: BAR_H - 5,
-    }
-}
-
-fn mode_at_local_point(lx: i32, ly: i32) -> Option<OverlayMode> {
-    if lx < 0 || lx >= BAR_W || ly < 0 || ly >= BAR_H {
-        return None;
-    }
-    let modes = [OverlayMode::Translate, OverlayMode::Screenshot];
-    for (idx, m) in modes.iter().enumerate() {
-        let rc = tab_rect_local(idx);
-        if lx >= rc.left && lx < rc.right && ly >= rc.top && ly < rc.bottom {
-            return Some(*m);
-        }
-    }
-    None
-}
-
-impl ModeBarSprite {
-    fn render(active: OverlayMode, hovered: Option<OverlayMode>, accent: AccentColor) -> Option<Self> {
-        let w = BAR_W;
-        let h = BAR_H;
+impl ModeBadgeSprite {
+    /// Renders a sleek, single-purpose frosted pill badge showing the active mode ("ترجمة" or "لقطة شاشة").
+    fn render(mode: OverlayMode, accent: AccentColor) -> Option<Self> {
+        let w = BADGE_W;
+        let h = BADGE_H;
         let buf = OverlayBuffer::new(w, h)?;
         let (ar, ag, ab) = accent.rgb();
         let accent_bgr = accent.colorref();
         unsafe {
             let slice = std::slice::from_raw_parts_mut(buf.pixels, (w * h) as usize);
-            // Sleek deep charcoal-slate base RGB
             slice.fill(0x00_16_1B_24);
+
+            // Subtle colored indicator dot on the right side (RTL aesthetic)
+            let dot_b = CreateSolidBrush(COLORREF(accent_bgr));
+            let dot_p = CreatePen(PS_SOLID, 1, COLORREF(accent_bgr));
+            let ob = SelectObject(buf.hdc, dot_b);
+            let op = SelectObject(buf.hdc, dot_p);
+            let dot_r = 4;
+            let dot_cx = w - 18;
+            let dot_cy = h / 2;
+            let _ = RoundRect(
+                buf.hdc,
+                dot_cx - dot_r,
+                dot_cy - dot_r,
+                dot_cx + dot_r,
+                dot_cy + dot_r,
+                dot_r * 2,
+                dot_r * 2,
+            );
+            let _ = SelectObject(buf.hdc, ob);
+            let _ = SelectObject(buf.hdc, op);
+            let _ = DeleteObject(dot_b);
+            let _ = DeleteObject(dot_p);
 
             let font_name = to_wide("Segoe UI");
             let font = CreateFontW(
@@ -176,62 +169,32 @@ impl ModeBarSprite {
             );
             let old_font = SelectObject(buf.hdc, font);
             SetBkMode(buf.hdc, TRANSPARENT);
+            SetTextColor(buf.hdc, COLORREF(0x00_FA_F5_F1));
 
-            let tabs = [
-                (OverlayMode::Translate, "ترجمة"),
-                (OverlayMode::Screenshot, "لقطة"),
-            ];
-
-            for (idx, (m, label)) in tabs.iter().enumerate() {
-                let mut rc = tab_rect_local(idx);
-                let is_active = *m == active;
-                let is_hover = hovered == Some(*m);
-
-                // BGR COLORREF for GDI
-                let bg_bgr = if is_active {
-                    accent_bgr
-                } else if is_hover {
-                    0x00_3B_2F_26
-                } else {
-                    0x00_24_1B_16
-                };
-                let fg_bgr = if is_active {
-                    0x00_FF_FF_FF
-                } else if is_hover {
-                    0x00_FA_F5_F1
-                } else {
-                    0x00_C0_B2_A2
-                };
-
-                if is_active || is_hover {
-                    let b = CreateSolidBrush(COLORREF(bg_bgr));
-                    let p = CreatePen(PS_SOLID, 1, COLORREF(bg_bgr));
-                    let ob = SelectObject(buf.hdc, b);
-                    let op = SelectObject(buf.hdc, p);
-                    let _ = RoundRect(buf.hdc, rc.left, rc.top, rc.right, rc.bottom, 12, 12);
-                    let _ = SelectObject(buf.hdc, ob);
-                    let _ = SelectObject(buf.hdc, op);
-                    let _ = DeleteObject(b);
-                    let _ = DeleteObject(p);
-                }
-
-                SetTextColor(buf.hdc, COLORREF(fg_bgr));
-                let mut wide = to_wide(label);
-                let wlen = wide.len().saturating_sub(1);
-                let _ = DrawTextW(
-                    buf.hdc,
-                    &mut wide[..wlen],
-                    &mut rc,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                );
-            }
+            let label = match mode {
+                OverlayMode::Translate => "ترجمة",
+                OverlayMode::Screenshot => "لقطة شاشة",
+            };
+            let mut rc = RECT {
+                left: 10,
+                top: 0,
+                right: w - 26,
+                bottom: h,
+            };
+            let mut wide = to_wide(label);
+            let wlen = wide.len().saturating_sub(1);
+            let _ = DrawTextW(
+                buf.hdc,
+                &mut wide[..wlen],
+                &mut rc,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
 
             let _ = SelectObject(buf.hdc, old_font);
             let _ = DeleteObject(font);
 
-            // Convert into airy pill-shaped premultiplied ARGB sprite
             let mut out = vec![0u32; (w * h) as usize];
-            let radius = 16.0_f32;
+            let radius = 15.0_f32;
             for y in 0..h {
                 for x in 0..w {
                     let fx = x as f32 + 0.5;
@@ -251,12 +214,12 @@ impl ModeBarSprite {
                     let raw = slice[idx];
                     let is_border = dist > -1.1;
                     let (r, g, b, alpha) = if is_border {
-                        (ar as f32, ag as f32, ab as f32, 0.55 * cov)
+                        (ar as f32, ag as f32, ab as f32, 0.58 * cov)
                     } else {
                         let rb = ((raw >> 16) & 0xFF) as f32;
                         let gb = ((raw >> 8) & 0xFF) as f32;
                         let bb = (raw & 0xFF) as f32;
-                        (rb, gb, bb, 0.93 * cov)
+                        (rb, gb, bb, 0.92 * cov)
                     };
                     let a8 = (alpha * 255.0).round() as u32;
                     let r8 = (r * alpha).round() as u32;
@@ -354,14 +317,13 @@ struct OverlayState {
     main_hwnd: HWND,
     mode: OverlayMode,
     accent: AccentColor,
-    hovered_mode: Option<OverlayMode>,
     hovered_gear: bool,
     vx: i32,
     vy: i32,
     vw: i32,
     vh: i32,
-    bar_x: i32,
-    bar_y: i32,
+    badge_x: i32,
+    badge_y: i32,
     gear_x: i32,
     gear_y: i32,
     dragging: bool,
@@ -373,7 +335,7 @@ struct OverlayState {
     buf: Option<OverlayBuffer>,
     /// Full-virtual-screen frozen frame held ONLY while in Screenshot mode, wiped immediately on hide!
     frozen_screen: Option<BgraImage>,
-    bar_sprite: Option<ModeBarSprite>,
+    badge_sprite: Option<ModeBadgeSprite>,
     gear_normal: GearButtonSprite,
     gear_hover: GearButtonSprite,
 }
@@ -402,14 +364,13 @@ impl OverlayWindow {
                 main_hwnd,
                 mode: OverlayMode::Translate,
                 accent: AccentColor::default(),
-                hovered_mode: None,
                 hovered_gear: false,
                 vx: 0,
                 vy: 0,
                 vw: 0,
                 vh: 0,
-                bar_x: 0,
-                bar_y: 20,
+                badge_x: 0,
+                badge_y: 20,
                 gear_x: 20,
                 gear_y: 20,
                 dragging: false,
@@ -420,7 +381,7 @@ impl OverlayWindow {
                 curr_y: 0,
                 buf: None,
                 frozen_screen: None,
-                bar_sprite: ModeBarSprite::render(OverlayMode::Translate, None, AccentColor::default()),
+                badge_sprite: ModeBadgeSprite::render(OverlayMode::Translate, AccentColor::default()),
                 gear_normal: GearButtonSprite::render(false, AccentColor::default()),
                 gear_hover: GearButtonSprite::render(true, AccentColor::default()),
             });
@@ -450,6 +411,32 @@ impl OverlayWindow {
         unsafe { IsWindowVisible(self.hwnd).as_bool() }
     }
 
+    pub fn active_mode(&self) -> Option<OverlayMode> {
+        unsafe {
+            if !IsWindowVisible(self.hwnd).as_bool() {
+                return None;
+            }
+            let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *const OverlayState;
+            if ptr.is_null() {
+                None
+            } else {
+                Some((*ptr).mode)
+            }
+        }
+    }
+
+    pub fn switch_mode(&self, new_mode: OverlayMode) {
+        unsafe {
+            let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut OverlayState;
+            if !ptr.is_null() && IsWindowVisible(self.hwnd).as_bool() && !(*ptr).dragging {
+                let st = &mut *ptr;
+                if st.mode != new_mode {
+                    switch_overlay_mode(self.hwnd, st, new_mode);
+                }
+            }
+        }
+    }
+
     pub fn show(&self, initial_mode: OverlayMode, accent: AccentColor) {
         unsafe {
             let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut OverlayState;
@@ -477,9 +464,8 @@ impl OverlayWindow {
                 st.gear_normal = GearButtonSprite::render(false, accent);
                 st.gear_hover = GearButtonSprite::render(true, accent);
             }
-            st.hovered_mode = None;
             st.hovered_gear = false;
-            st.bar_sprite = ModeBarSprite::render(st.mode, None, st.accent);
+            st.badge_sprite = ModeBadgeSprite::render(st.mode, st.accent);
 
             // Capture a clean frozen frame BEFORE showing the overlay when starting in Screenshot mode
             st.frozen_screen = if initial_mode == OverlayMode::Screenshot {
@@ -488,7 +474,7 @@ impl OverlayWindow {
                 None
             };
 
-            // Place minimal mode pill centered at top and settings gear at top-right of active monitor
+            // Place minimal mode badge centered at top and settings gear at top-right of active monitor
             let mut cursor = POINT::default();
             let _ = GetCursorPos(&mut cursor);
             let mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
@@ -498,13 +484,13 @@ impl OverlayWindow {
             };
             if GetMonitorInfoW(mon, &mut mi).as_bool() {
                 let rc = mi.rcWork;
-                st.bar_x = ((rc.left + rc.right) / 2 - BAR_W / 2) - vx;
-                st.bar_y = (rc.top + 16) - vy;
+                st.badge_x = ((rc.left + rc.right) / 2 - BADGE_W / 2) - vx;
+                st.badge_y = (rc.top + 16) - vy;
                 st.gear_x = (rc.right - GEAR_SIZE - 18) - vx;
                 st.gear_y = (rc.top + 16) - vy;
             } else {
-                st.bar_x = (vw - BAR_W) / 2;
-                st.bar_y = 18;
+                st.badge_x = (vw - BADGE_W) / 2;
+                st.badge_y = 18;
                 st.gear_x = vw - GEAR_SIZE - 18;
                 st.gear_y = 18;
             }
@@ -627,18 +613,18 @@ fn render_overlay(hwnd: HWND, st: &OverlayState) {
                 }
             }
         } else {
-            if let Some(bar) = &st.bar_sprite {
-                for by in 0..bar.height {
-                    let dy = st.bar_y + by;
+            if let Some(badge) = &st.badge_sprite {
+                for by in 0..badge.height {
+                    let dy = st.badge_y + by;
                     if dy < 0 || dy >= h {
                         continue;
                     }
-                    for bx in 0..bar.width {
-                        let dx = st.bar_x + bx;
+                    for bx in 0..badge.width {
+                        let dx = st.badge_x + bx;
                         if dx < 0 || dx >= w {
                             continue;
                         }
-                        let src = bar.pixels[(by * bar.width + bx) as usize];
+                        let src = badge.pixels[(by * badge.width + bx) as usize];
                         if (src >> 24) > 0 {
                             px[(dy * w + dx) as usize] = src;
                         }
@@ -700,13 +686,6 @@ fn lparam_xy(lparam: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
-fn hit_mode_bar(st: &OverlayState, x: i32, y: i32) -> (bool, Option<OverlayMode>) {
-    let lx = x - st.bar_x;
-    let ly = y - st.bar_y;
-    let inside = lx >= 0 && lx < BAR_W && ly >= 0 && ly < BAR_H;
-    (inside, if inside { mode_at_local_point(lx, ly) } else { None })
-}
-
 fn hit_gear_btn(st: &OverlayState, x: i32, y: i32) -> bool {
     x >= st.gear_x && x < st.gear_x + GEAR_SIZE && y >= st.gear_y && y < st.gear_y + GEAR_SIZE
 }
@@ -723,7 +702,7 @@ unsafe extern "system" fn overlay_wnd_proc(
         WM_SETCURSOR => {
             if !ptr.is_null() {
                 let st = &*ptr;
-                let cur_id = if !st.dragging && (st.hovered_mode.is_some() || st.hovered_gear) {
+                let cur_id = if !st.dragging && st.hovered_gear {
                     IDC_HAND
                 } else {
                     IDC_CROSS
@@ -739,20 +718,6 @@ unsafe extern "system" fn overlay_wnd_proc(
             if vk == VK_ESCAPE.0 {
                 cancel_overlay(hwnd, ptr);
                 return LRESULT(0);
-            }
-            if !ptr.is_null() && !(*ptr).dragging {
-                let next = match vk {
-                    0x31 => Some(OverlayMode::Translate),  // '1'
-                    0x32 => Some(OverlayMode::Screenshot), // '2'
-                    _ => None,
-                };
-                if let Some(m) = next {
-                    let st = &mut *ptr;
-                    if st.mode != m {
-                        switch_overlay_mode(hwnd, st, m);
-                    }
-                    return LRESULT(0);
-                }
             }
         }
         WM_RBUTTONDOWN => {
@@ -786,19 +751,8 @@ unsafe extern "system" fn overlay_wnd_proc(
                     let _ = PostMessageW(main, WM_OVERLAY_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
                     return LRESULT(0);
                 }
-                // Clicking inside the top mode bar switches mode without starting a drag!
-                let (in_bar, clicked_mode) = hit_mode_bar(st, x, y);
-                if in_bar {
-                    if let Some(m) = clicked_mode {
-                        if st.mode != m {
-                            switch_overlay_mode(hwnd, st, m);
-                        }
-                    }
-                    return LRESULT(0);
-                }
 
                 st.dragging = true;
-                st.hovered_mode = None;
                 st.hovered_gear = false;
                 st.start_x = x;
                 st.start_y = y;
@@ -820,12 +774,9 @@ unsafe extern "system" fn overlay_wnd_proc(
                         render_overlay(hwnd, st);
                     }
                 } else {
-                    let (_, hov_mode) = hit_mode_bar(st, x, y);
                     let hov_gear = hit_gear_btn(st, x, y);
-                    if hov_mode != st.hovered_mode || hov_gear != st.hovered_gear {
-                        st.hovered_mode = hov_mode;
+                    if hov_gear != st.hovered_gear {
                         st.hovered_gear = hov_gear;
-                        st.bar_sprite = ModeBarSprite::render(st.mode, st.hovered_mode, st.accent);
                         render_overlay(hwnd, st);
                     }
                 }
@@ -916,7 +867,7 @@ unsafe extern "system" fn overlay_wnd_proc(
 
 unsafe fn switch_overlay_mode(hwnd: HWND, st: &mut OverlayState, new_mode: OverlayMode) {
     st.mode = new_mode;
-    st.bar_sprite = ModeBarSprite::render(st.mode, st.hovered_mode, st.accent);
+    st.badge_sprite = ModeBadgeSprite::render(st.mode, st.accent);
     if new_mode == OverlayMode::Screenshot && st.frozen_screen.is_none() {
         // Hide briefly for 1 VSync frame so the dim overlay never leaks into the frozen screenshot
         st.freezing_now = true;

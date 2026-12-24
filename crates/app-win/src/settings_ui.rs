@@ -30,6 +30,10 @@ const ID_CHK_ALT: isize = 3001;
 const ID_CHK_CTRL: isize = 3002;
 const ID_CHK_SHIFT: isize = 3003;
 const ID_CMB_KEY: isize = 3004;
+const ID_CHK_SHOT_ALT: isize = 3019;
+const ID_CHK_SHOT_CTRL: isize = 3020;
+const ID_CHK_SHOT_SHIFT: isize = 3021;
+const ID_CMB_SHOT_KEY: isize = 3022;
 const ID_CMB_MOUSE: isize = 3005;
 const ID_CMB_ENGINE: isize = 3006;
 const ID_CMB_TARGET: isize = 3007;
@@ -55,6 +59,10 @@ struct SettingsState {
     chk_ctrl: HWND,
     chk_shift: HWND,
     cmb_key: HWND,
+    chk_shot_alt: HWND,
+    chk_shot_ctrl: HWND,
+    chk_shot_shift: HWND,
+    cmb_shot_key: HWND,
     cmb_mouse: HWND,
     cmb_engine: HWND,
     cmb_target: HWND,
@@ -109,13 +117,13 @@ pub fn open_settings_window(
         let sc = |px: i32| (px * dpi + 48) / 96;
 
         let win_w = sc(510);
-        let win_h = sc(622);
+        let win_h = sc(660);
         let sx = GetSystemMetrics(SM_CXSCREEN);
         let sy = GetSystemMetrics(SM_CYSCREEN);
         let wx = ((sx - win_w) / 2).max(20);
         let wy = ((sy - win_h) / 2).max(20);
 
-        let title = to_wide("إعدادات لمحة — Lamhah v1.0.0");
+        let title = to_wide(concat!("إعدادات لمحة — Lamhah v", env!("CARGO_PKG_VERSION")));
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_LAYOUTRTL,
             PCWSTR(class_name.as_ptr()),
@@ -157,8 +165,8 @@ pub fn open_settings_window(
         let ctl_x = sc(180);
         let ctl_w = sc(295);
 
-        // 1. Hotkey modifiers + key
-        make_label(hwnd, font, "اختصار الكيبورد:", lbl_x, y + sc(3), lbl_w, sc(22));
+        // 1. Translate hotkey modifiers + key
+        make_label(hwnd, font, "اختصار الترجمة:", lbl_x, y + sc(3), lbl_w, sc(22));
         let chk_alt = make_checkbox(hwnd, font, "Alt", ctl_x, y, sc(52), sc(24), ID_CHK_ALT);
         let chk_ctrl = make_checkbox(hwnd, font, "Ctrl", ctl_x + sc(56), y, sc(56), sc(24), ID_CHK_CTRL);
         let chk_shift = make_checkbox(hwnd, font, "Shift", ctl_x + sc(116), y, sc(60), sc(24), ID_CHK_SHIFT);
@@ -175,6 +183,26 @@ pub fn open_settings_window(
             .position(|&v| v == current.hotkey.vk)
             .unwrap_or(16); // 'Q'
         combo_select(cmb_key, key_idx);
+        y += sc(36);
+
+        // 1b. Screenshot hotkey modifiers + key
+        make_label(hwnd, font, "اختصار لقط الشاشة:", lbl_x, y + sc(3), lbl_w, sc(22));
+        let chk_shot_alt = make_checkbox(hwnd, font, "Alt", ctl_x, y, sc(52), sc(24), ID_CHK_SHOT_ALT);
+        let chk_shot_ctrl = make_checkbox(hwnd, font, "Ctrl", ctl_x + sc(56), y, sc(56), sc(24), ID_CHK_SHOT_CTRL);
+        let chk_shot_shift = make_checkbox(hwnd, font, "Shift", ctl_x + sc(116), y, sc(60), sc(24), ID_CHK_SHOT_SHIFT);
+        let cmb_shot_key = make_combo(hwnd, font, ctl_x + sc(184), y, sc(111), sc(220), ID_CMB_SHOT_KEY);
+        for &vk in HOTKEY_VKS {
+            let lbl = lamhah_core::config::vk_to_label(vk);
+            combo_add(cmb_shot_key, &lbl);
+        }
+        set_check(chk_shot_alt, current.screenshot_hotkey.modifiers & 0x0001 != 0);
+        set_check(chk_shot_ctrl, current.screenshot_hotkey.modifiers & 0x0002 != 0);
+        set_check(chk_shot_shift, current.screenshot_hotkey.modifiers & 0x0004 != 0);
+        let shot_key_idx = HOTKEY_VKS
+            .iter()
+            .position(|&v| v == current.screenshot_hotkey.vk)
+            .unwrap_or(18); // 'S'
+        combo_select(cmb_shot_key, shot_key_idx);
         y += sc(36);
 
         // 2. Side mouse button
@@ -374,7 +402,10 @@ pub fn open_settings_window(
         } else {
             ocr_langs.join(", ")
         };
-        let footer = format!("لمحة v1.0.0  •  حزم القراءة المثبّتة بجهازك: {langs_str}");
+        let footer = format!(
+            "لمحة v{}  •  حزم القراءة المثبّتة بجهازك: {langs_str}",
+            env!("CARGO_PKG_VERSION")
+        );
         make_label(hwnd, font, &footer, lbl_x, y, sc(460), sc(22));
 
         let st = Box::new(SettingsState {
@@ -384,6 +415,10 @@ pub fn open_settings_window(
             chk_ctrl,
             chk_shift,
             cmb_key,
+            chk_shot_alt,
+            chk_shot_ctrl,
+            chk_shot_shift,
+            cmb_shot_key,
             cmb_mouse,
             cmb_engine,
             cmb_target,
@@ -632,9 +667,31 @@ unsafe extern "system" fn settings_wnd_proc(
                 let key_idx = combo_current(st.cmb_key);
                 let vk = *HOTKEY_VKS.get(key_idx).unwrap_or(&0x51);
 
+                let mut shot_mods = 0u32;
+                if is_checked(st.chk_shot_alt) {
+                    shot_mods |= 0x0001;
+                }
+                if is_checked(st.chk_shot_ctrl) {
+                    shot_mods |= 0x0002;
+                }
+                if is_checked(st.chk_shot_shift) {
+                    shot_mods |= 0x0004;
+                }
+                let shot_key_idx = combo_current(st.cmb_shot_key);
+                let shot_vk = *HOTKEY_VKS.get(shot_key_idx).unwrap_or(&0x53);
+
                 // Require at least one modifier unless using Function keys F1-F12
-                if mods == 0 && !(0x70..=0x7B).contains(&vk) {
+                if (mods == 0 && !(0x70..=0x7B).contains(&vk))
+                    || (shot_mods == 0 && !(0x70..=0x7B).contains(&shot_vk))
+                {
                     let msg_w = to_wide("يرجى اختيار مفتاح مساعد واحد على الأقل (Alt أو Ctrl أو Shift) مع الحروف.");
+                    let cap_w = to_wide("تنبيه — لمحة");
+                    MessageBoxW(hwnd, PCWSTR(msg_w.as_ptr()), PCWSTR(cap_w.as_ptr()), MB_OK | MB_ICONWARNING);
+                    return LRESULT(0);
+                }
+
+                if mods == shot_mods && vk == shot_vk {
+                    let msg_w = to_wide("لا يمكن تعيين نفس الاختصار للترجمة ولقط الشاشة معاً، يرجى اختيار اختصار مختلف لكل منهما.");
                     let cap_w = to_wide("تنبيه — لمحة");
                     MessageBoxW(hwnd, PCWSTR(msg_w.as_ptr()), PCWSTR(cap_w.as_ptr()), MB_OK | MB_ICONWARNING);
                     return LRESULT(0);
@@ -643,6 +700,8 @@ unsafe extern "system" fn settings_wnd_proc(
                 let mut cfg = AppConfig::default();
                 cfg.hotkey.modifiers = mods;
                 cfg.hotkey.vk = vk;
+                cfg.screenshot_hotkey.modifiers = shot_mods;
+                cfg.screenshot_hotkey.vk = shot_vk;
                 cfg.hotkey.mouse_side = match combo_current(st.cmb_mouse) {
                     1 => MouseSideTrigger::XButton1,
                     2 => MouseSideTrigger::XButton2,

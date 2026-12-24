@@ -160,6 +160,18 @@ impl Default for HotkeyConfig {
 }
 
 impl HotkeyConfig {
+    pub fn default_screenshot() -> Self {
+        Self {
+            modifiers: 0x0001, // Alt
+            vk: 0x53,          // S
+            mouse_side: MouseSideTrigger::None,
+        }
+    }
+
+    pub fn same_key_combo(&self, other: &Self) -> bool {
+        self.modifiers == other.modifiers && self.vk == other.vk
+    }
+
     pub fn display_string(&self) -> String {
         let mut parts = Vec::new();
         if self.modifiers & 0x0002 != 0 {
@@ -196,6 +208,8 @@ pub struct AppConfig {
     pub theme: ThemeMode,
     pub accent: AccentColor,
     pub hotkey: HotkeyConfig,
+    #[serde(default = "HotkeyConfig::default_screenshot")]
+    pub screenshot_hotkey: HotkeyConfig,
     pub smart_reflow: bool,
     pub auto_start: bool,
     /// Encrypted (DPAPI base64 on Windows) Gemini API key
@@ -215,6 +229,7 @@ impl Default for AppConfig {
             theme: ThemeMode::System,
             accent: AccentColor::Sky,
             hotkey: HotkeyConfig::default(),
+            screenshot_hotkey: HotkeyConfig::default_screenshot(),
             smart_reflow: true,
             auto_start: false,
             gemini_api_key_enc: String::new(),
@@ -262,6 +277,8 @@ mod tests {
     fn default_hotkey_display() {
         let cfg = AppConfig::default();
         assert_eq!(cfg.hotkey.display_string(), "Alt + Q");
+        assert_eq!(cfg.screenshot_hotkey.display_string(), "Alt + S");
+        assert!(!cfg.hotkey.same_key_combo(&cfg.screenshot_hotkey));
         assert!(cfg.smart_reflow);
     }
 
@@ -272,11 +289,24 @@ mod tests {
         cfg.accent = AccentColor::Emerald;
         cfg.hotkey.modifiers = 0x0002 | 0x0004;
         cfg.hotkey.vk = 0x54; // T
+        cfg.screenshot_hotkey.modifiers = 0x0001 | 0x0004;
+        cfg.screenshot_hotkey.vk = 0x53; // S
         assert_eq!(cfg.hotkey.display_string(), "Ctrl + Shift + T");
+        assert_eq!(cfg.screenshot_hotkey.display_string(), "Alt + Shift + S");
         let s = serde_json::to_string(&cfg).unwrap();
         let parsed: AppConfig = serde_json::from_str(&s).unwrap();
         assert_eq!(parsed.engine, EngineKind::Gemini);
         assert_eq!(parsed.accent, AccentColor::Emerald);
         assert_eq!(parsed.hotkey.vk, 0x54);
+        assert_eq!(parsed.screenshot_hotkey.vk, 0x53);
+        assert_eq!(parsed.screenshot_hotkey.modifiers, 0x0001 | 0x0004);
+    }
+
+    #[test]
+    fn legacy_config_without_screenshot_hotkey_gets_default() {
+        let legacy_json = r#"{"hotkey":{"modifiers":1,"vk":81}}"#;
+        let parsed: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.hotkey.display_string(), "Alt + Q");
+        assert_eq!(parsed.screenshot_hotkey.display_string(), "Alt + S");
     }
 }

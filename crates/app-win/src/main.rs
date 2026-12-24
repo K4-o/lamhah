@@ -23,7 +23,7 @@ use card::{
     TranslationCard, CARD_ACTION_OPEN_QR_URL, CARD_ACTION_OPEN_SETTINGS, CARD_ACTION_START_CAPTURE,
     CARD_ACTION_SWAP_LANG, CARD_ACTION_TOGGLE_AI, WM_CARD_ACTION, WM_CARD_SOURCE_EDITED,
 };
-use hotkey::{HotkeyManager, HOTKEY_ID, WM_TRIGGER_CAPTURE};
+use hotkey::{HotkeyManager, HOTKEY_SCREENSHOT_ID, HOTKEY_TRANSLATE_ID, WM_TRIGGER_CAPTURE};
 use lamhah_core::cache::TranslationCache;
 use lamhah_core::config::{AccentColor, AppConfig, EngineKind};
 use lamhah_core::lang::{detect_is_arabic, format_source_badge, resolve_languages, Lang};
@@ -150,7 +150,17 @@ impl AppState {
             self.shot_bar.hide_and_clear();
             self.preview.hide_and_clear();
             self.overlay.show(mode, self.config.accent);
+        } else if self.overlay.active_mode() != Some(mode) {
+            self.overlay.switch_mode(mode);
         }
+    }
+
+    fn tray_tooltip(&self) -> String {
+        format!(
+            "لمحة — ترجمة ({}) | لقطة ({})",
+            self.config.hotkey.display_string(),
+            self.config.screenshot_hotkey.display_string()
+        )
     }
 
     fn handle_selection(&mut self, sel: SelectionPayload) {
@@ -364,7 +374,10 @@ impl AppState {
         let _ = self.config.save_to_path(&self.config_path);
         let _ = autostart::set_enabled(self.config.auto_start);
 
-        if let Err(err) = self.hotkeys.apply(&self.config.hotkey) {
+        if let Err(err) = self
+            .hotkeys
+            .apply_both(&self.config.hotkey, &self.config.screenshot_hotkey)
+        {
             let msg = to_wide(&err);
             let title = to_wide("لمحة — تنبيه الاختصار");
             unsafe {
@@ -394,8 +407,7 @@ impl AppState {
         }
 
         if let Some(tray) = &self.tray {
-            let tip = format!("لمحة — ترجمة فورية ({})", self.config.hotkey.display_string());
-            tray.update_tooltip(&tip);
+            tray.update_tooltip(&self.tray_tooltip());
         }
         self.card.apply_theme(self.config.theme, self.config.accent);
     }
@@ -539,9 +551,18 @@ unsafe extern "system" fn main_wnd_proc(
 
     match msg {
         WM_HOTKEY => {
-            if wparam.0 as i32 == HOTKEY_ID && !ptr.is_null() {
-                (*ptr).start_capture(OverlayMode::Translate);
-                return LRESULT(0);
+            if !ptr.is_null() {
+                match wparam.0 as i32 {
+                    HOTKEY_TRANSLATE_ID => {
+                        (*ptr).start_capture(OverlayMode::Translate);
+                        return LRESULT(0);
+                    }
+                    HOTKEY_SCREENSHOT_ID => {
+                        (*ptr).start_capture(OverlayMode::Screenshot);
+                        return LRESULT(0);
+                    }
+                    _ => {}
+                }
             }
         }
         WM_TRIGGER_CAPTURE => {
@@ -560,6 +581,7 @@ unsafe extern "system" fn main_wnd_proc(
                     tray::show_context_menu(
                         hwnd,
                         &st.config.hotkey.display_string(),
+                        &st.config.screenshot_hotkey.display_string(),
                         st.config.auto_start,
                     );
                 }
@@ -598,11 +620,13 @@ unsafe extern "system" fn main_wnd_proc(
                             langs.join(", ")
                         };
                         let hk = st.config.hotkey.display_string();
+                        let shot_hk = st.config.screenshot_hotkey.display_string();
                         let ver = updater::CURRENT_VERSION;
                         let body = format!(
                             "لمحة — Lamhah v{ver}\n\
                              أداة فائقة الخفة للترجمة الفورية، قراءة QR، ولقطات الشاشة.\n\n\
-                             • الاختصار الحالي: {hk}\n\
+                             • اختصار الترجمة و QR: {hk}\n\
+                             • اختصار لقط الشاشة: {shot_hk}\n\
                              • حزم OCR المثبّتة بجهازك: {langs_txt}\n\
                              • الخصوصية: قراءة الشاشة تتم في الرام فقط ولا تُحفظ أي صورة إلا بطلبك.\n\
                              • الترخيص: MIT License — Copyright © 2026 Lamhah"
@@ -718,6 +742,7 @@ unsafe extern "system" fn main_wnd_proc(
                 let st = &*ptr;
                 st.card.show_welcome(
                     &st.config.hotkey.display_string(),
+                    &st.config.screenshot_hotkey.display_string(),
                     st.config.theme,
                     st.config.accent,
                 );
@@ -836,8 +861,7 @@ unsafe extern "system" fn main_wnd_proc(
                 let st = &*ptr;
                 if st.taskbar_created_msg != 0 && msg == st.taskbar_created_msg {
                     if let Some(tray) = &st.tray {
-                        let tip = format!("لمحة — ترجمة فورية ({})", st.config.hotkey.display_string());
-                        tray.readd(st.tray_icon_handle, &tip);
+                        tray.readd(st.tray_icon_handle, &st.tray_tooltip());
                     }
                     return LRESULT(0);
                 }
@@ -885,6 +909,28 @@ fn run_self_test() -> i32 {
         let tray = TrayIcon::add(tmp_hwnd, icon, "Lamhah SelfTest")
             .expect("Shell_NotifyIconW(NIM_ADD) failed!");
         drop(tray);
+
+        // 0b. Test dual global hotkey registration (Translate + Screenshot) & duplicate rejection
+        {
+            let mut hk_mgr = HotkeyManager::new(tmp_hwnd);
+            let mut tr_hk = lamhah_core::config::HotkeyConfig::default();
+            tr_hk.modifiers = 0x0002 | 0x0001 | 0x0004; // Ctrl+Alt+Shift+F11 (safe test slot)
+            tr_hk.vk = 0x7A;
+            let mut sh_hk = lamhah_core::config::HotkeyConfig::default_screenshot();
+            sh_hk.modifiers = 0x0002 | 0x0001 | 0x0004; // Ctrl+Alt+Shift+F12 (safe test slot)
+            sh_hk.vk = 0x7B;
+
+            assert!(
+                hk_mgr.apply_both(&tr_hk, &tr_hk).is_err(),
+                "Duplicate translate & screenshot hotkeys should be rejected"
+            );
+            hk_mgr
+                .apply_both(&tr_hk, &sh_hk)
+                .expect("Dual Win32 RegisterHotKey (Translate + Screenshot) failed!");
+            hk_mgr.unregister();
+        }
+        println!("[PASS] Dual Win32 RegisterHotKey (Translate + Screenshot) & duplicate-combo guard");
+
         let _ = DestroyWindow(tmp_hwnd);
         let _ = DestroyIcon(icon);
     }
@@ -1367,12 +1413,13 @@ fn main() {
 
         let tray_icon_handle = create_app_icon(config.accent);
         let hk_str = config.hotkey.display_string();
-        let tip = format!("لمحة — ترجمة فورية ({hk_str})");
+        let shot_hk_str = config.screenshot_hotkey.display_string();
+        let tip = format!("لمحة — ترجمة ({hk_str}) | لقطة ({shot_hk_str})");
         let tray = TrayIcon::add(hwnd, tray_icon_handle, &tip).ok();
 
         let mut hotkeys = HotkeyManager::new(hwnd);
-        if hotkeys.apply(&config.hotkey).is_err() {
-            // Graceful automatic fallback if user's PC already reserved Alt+Q (e.g. GPU overlay/other app)
+        if hotkeys.apply_translate(&config.hotkey).is_err() {
+            // Graceful automatic fallback if user's PC already reserved Alt+Q
             let fallbacks = [
                 (0x0001 | 0x0004, 0x51), // Alt + Shift + Q
                 (0x0002 | 0x0001, 0x51), // Ctrl + Alt + Q
@@ -1383,7 +1430,9 @@ fn main() {
                 let mut candidate = config.hotkey.clone();
                 candidate.modifiers = mods;
                 candidate.vk = vk;
-                if hotkeys.apply(&candidate).is_ok() {
+                if !candidate.same_key_combo(&config.screenshot_hotkey)
+                    && hotkeys.apply_translate(&candidate).is_ok()
+                {
                     config.hotkey = candidate;
                     recovered = true;
                     break;
@@ -1391,7 +1440,7 @@ fn main() {
             }
             if !recovered {
                 let err = format!(
-                    "تعذر تسجيل الاختصار ({}) — يمكنك اختيار اختصار آخر من الإعدادات.",
+                    "تعذر تسجيل اختصار الترجمة ({}) — يمكنك اختيار اختصار آخر من الإعدادات.",
                     config.hotkey.display_string()
                 );
                 let msg = to_wide(&err);
@@ -1404,9 +1453,49 @@ fn main() {
                 );
             }
         }
+
+        if config.screenshot_hotkey.same_key_combo(&config.hotkey)
+            || hotkeys.apply_screenshot(&config.screenshot_hotkey).is_err()
+        {
+            // Graceful automatic fallback if user's PC already reserved Alt+S
+            let shot_fallbacks = [
+                (0x0001 | 0x0004, 0x53), // Alt + Shift + S
+                (0x0002 | 0x0001, 0x53), // Ctrl + Alt + S
+                (0x0001, 0x41),          // Alt + A
+            ];
+            let mut recovered = false;
+            for (mods, vk) in shot_fallbacks {
+                let mut candidate = config.screenshot_hotkey.clone();
+                candidate.modifiers = mods;
+                candidate.vk = vk;
+                if !candidate.same_key_combo(&config.hotkey)
+                    && hotkeys.apply_screenshot(&candidate).is_ok()
+                {
+                    config.screenshot_hotkey = candidate;
+                    recovered = true;
+                    break;
+                }
+            }
+            if !recovered {
+                let err = format!(
+                    "تعذر تسجيل اختصار لقط الشاشة ({}) — يمكنك اختيار اختصار آخر من الإعدادات.",
+                    config.screenshot_hotkey.display_string()
+                );
+                let msg = to_wide(&err);
+                let title = to_wide("لمحة — تنبيه الاختصار");
+                MessageBoxW(
+                    HWND::default(),
+                    PCWSTR(msg.as_ptr()),
+                    PCWSTR(title.as_ptr()),
+                    MB_OK | MB_ICONWARNING,
+                );
+            }
+        }
+
         let hk_str = config.hotkey.display_string();
+        let shot_hk_str = config.screenshot_hotkey.display_string();
         if let Some(t) = &tray {
-            t.update_tooltip(&format!("لمحة — ترجمة فورية ({hk_str})"));
+            t.update_tooltip(&format!("لمحة — ترجمة ({hk_str}) | لقطة ({shot_hk_str})"));
         }
 
         let Ok(overlay) = OverlayWindow::create(hwnd) else {
@@ -1427,10 +1516,10 @@ fn main() {
             if let Some(t) = &tray {
                 t.show_balloon(
                     "لمحة — جاهز للعمل",
-                    &format!("اضغط {hk_str} للترجمة أو لقطة شاشة أو قراءة QR تلقائياً."),
+                    &format!("الترجمة و QR: ({hk_str})  •  لقط الشاشة: ({shot_hk_str})"),
                 );
             }
-            card.show_welcome(&hk_str, config.theme, config.accent);
+            card.show_welcome(&hk_str, &shot_hk_str, config.theme, config.accent);
         }
 
         let active_engine = config.engine;

@@ -577,7 +577,13 @@ impl TranslationCard {
         }
     }
 
-    pub fn show_welcome(&self, hotkey_label: &str, theme: ThemeMode, accent: AccentColor) {
+    pub fn show_welcome(
+        &self,
+        translate_hk: &str,
+        screenshot_hk: &str,
+        theme: ThemeMode,
+        accent: AccentColor,
+    ) {
         unsafe {
             let ptr = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut CardState;
             if ptr.is_null() {
@@ -596,15 +602,16 @@ impl TranslationCard {
             st.engine_label = "الإعدادات".to_string();
             st.current_text = format!(
                 "لمحة جاهز للعمل الآن ✓\n\
-                 • اضغط ({hotkey_label}) لتحديد أي منطقة: ترجمة، لقطة شاشة، أو قراءة QR تلقائياً.\n\
-                 • تجد الأيقونة بجانب الساعة (أو داخل السهم ^) لفتح الإعدادات أو الخروج."
+                 • الترجمة وقراءة QR: اضغط ({translate_hk})\n\
+                 • لقطة شاشة سريعة: اضغط ({screenshot_hk})\n\
+                 • تجد الأيقونة بجانب الساعة (أو داخل السهم ^) للإعدادات."
             );
 
             apply_dwm_style(self.hwnd, st.dark, accent);
 
             st.width = st.scale(430);
-            st.target_box_h = st.scale(96);
-            st.height = st.scale(152);
+            st.target_box_h = st.scale(112);
+            st.height = st.scale(168);
             st.layout_header_buttons();
             let _ = ShowWindow(st.source_rich, SW_HIDE);
 

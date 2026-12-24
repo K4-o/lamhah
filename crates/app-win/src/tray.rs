@@ -113,14 +113,19 @@ fn write_wide_buf<const N: usize>(dst: &mut [u16; N], text: &str) {
     }
 }
 
-pub fn show_context_menu(hwnd: HWND, hotkey_label: &str, auto_start: bool) {
+pub fn show_context_menu(
+    hwnd: HWND,
+    translate_hk: &str,
+    screenshot_hk: &str,
+    auto_start: bool,
+) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else {
             return;
         };
 
-        let capture_label = to_wide(&format!("ترجمة منطقة من الشاشة  ({hotkey_label})"));
-        let shot_label = to_wide("لقطة شاشة سريعة");
+        let capture_label = to_wide(&format!("ترجمة منطقة من الشاشة  ({translate_hk})"));
+        let shot_label = to_wide(&format!("لقطة شاشة سريعة  ({screenshot_hk})"));
         let settings_label = to_wide("الإعدادات...");
         let autostart_label = to_wide("تشغيل تلقائي مع ويندوز");
         let update_label = to_wide("التحقق من التحديثات...");
