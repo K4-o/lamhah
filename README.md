@@ -2,13 +2,19 @@
 
 > Lightweight Windows utility written in Rust for instant screen translation, offline QR reading, and quick screenshots.
 
+<p align="center">
+  <a href="https://github.com/K4-o/lamhah/releases/download/v1.0.0/Lamhah-v1.0.0-win64-setup.exe">
+    <img src="https://img.shields.io/badge/Download_for_Windows-v1.0.0-4F46E5?style=for-the-badge&logo=windows&logoColor=white" height="44" alt="Download Lamhah for Windows" />
+  </a>
+</p>
+
 أداة بسيطة وخفيفة لويندوز لترجمة أي نص على الشاشة، أخذ لقطات شاشة، وقراءة أكواد QR بدون تعقيد.
 
 بنيتها بلغة Rust عشان تكون سريعة وتشتغل بالخلفية بأقل استهلاك ممكن (حجمها أقل من 1 ميجا وتستهلك ~2.5 ميجا من الرام).
 
 ## التحميل
 
-حمّل آخر إصدار من صفحة [Releases](https://github.com/K4-o/lamhah/releases) وشغّل ملف التثبيت (`Lamhah-v1.0.0-win64-setup.exe`).
+اضغط زر **Download for Windows** بالأعلى للتحميل المباشر، أو تصفّح [جميع الإصدارات](https://github.com/K4-o/lamhah/releases).
 
 ## وش يسوي؟
 
